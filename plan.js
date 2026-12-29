@@ -1,0 +1,99 @@
+'use strict';
+/* Makes a plan on the phone, by rules. No server. Each slot is a kind of movement with a short list of ordinary exercises, best first.
+   Marks: o = new lifters only; n = simple, their first pick; m = anyone; h = once you have lifted a while; y = years of lifting. After the bar: + = only if nothing better fits; b = needs a bench; p = needs a pull-up bar. */
+const Maker = (() => {
+  const EQ = { B: 'Barbell', E: 'EZ bar', D: 'Dumbbells', K: 'Kettlebells', M: 'Machine', C: 'Cable', W: 'Bodyweight', R: 'Resistance bands', S: 'Suspension straps', X: 'Misc' };
+  const RAW = {
+    squat: 'hB Barbell Back Squat;nM Leg Press;hM Hack Squat;yB Front Squat;nD Dumbbell Goblet Squat;nK Goblet Squat;mR Banded Squat|+;nW Bodyweight Squat|+',
+    quad2: 'mM Leg Press;hM Hack Squat;hD Bulgarian Split Squat|b;nD Dumbbell Goblet Squat;nK Goblet Squat;yB Front Squat',
+    lunge: 'mD Reverse Lunge;hD Dumbbell Walking Lunges;mD Dumbbell Split Squat;hB Barbell Reverse Lunge;mK Kettlebell Reverse Lunge;nW Split Squat|+;mW Bodyweight Reverse Lunge|+;hW Bulgarian Split Squat|+',
+    legext: 'nM Leg Extension',
+    hinge: 'hB Romanian Deadlift;hB Barbell Deadlift;mD Dumbbell Romanian Deadlift;nK Kettlebell Deadlift;mK Kettlebell Romanian Deadlift;mC Cable Pull-Through;mR Banded Romanian Deadlift|+;mW Single Legged Romanian Deadlifts|+',
+    legcurl: 'nM Seated Leg Curl;mM Lying Leg Curl;mR Band Leg Curl|+;mS Suspension Hamstring Curl|+;hX Towel Slide Leg Curl|+',
+    glute: 'hB Barbell Hip Thrust|b;nM Machine Hip Thrust;mD Dumbbell Hip Thrust|b;mB Barbell Glute Bridge;mK Kettlebell Hip Thrust|b;mC Cable Glute Kickback;mR Banded Glute Bridge|+;nW Glute Bridge|+;hW Single Leg Glute Bridge|+',
+    calf: 'nM Standing Calf Raise;nM Seated Calf Raise;mM Leg Press Calf Raise;mD Dumbbell Calf Raise;mB Barbell Calf Raise;mK Kettlebell Calf Raise;nW Bodyweight Calf Raise|+;hW Single Leg Calf Raise|+',
+    hpress: 'hB Barbell Bench Press|b;mD Dumbbell Bench Press|b;nM Machine Chest Press;hB Floor Press;mK Kettlebell Floor Press;mC Cable Chest Press;mW Push-Up|+;oW Incline Push-Up|+;mS Suspension Chest Press|+',
+    incline: 'hB Incline Barbell Bench Press|b;mD Incline Dumbbell Press|b;nM Incline Machine Chest Press;hW Decline Push-Up|+',
+    fly: 'nM Machine Chest Fly;mC Cable Fly;hD Dumbbell Fly|b',
+    vpress: 'hB Barbell Overhead Press;mD Seated Dumbbell Shoulder Press|b;nM Machine Shoulder Press;mD Dumbbell Shoulder Press;mK One Arm Kettlebell Shoulder Press;mC Cable Overhead Press;mR Banded Overhead Press|+;mW Pike Push Ups|+',
+    latraise: 'mD Dumbbell Lateral Raise;mC Cable Lateral Raise;nM Machine Lateral Raise;mR Band Lateral Raise|+',
+    reardelt: 'mC Cable Face Pull;nM Machine Reverse Fly;mD Rear Delt Fly;mR Band Pull Apart|+;mS Suspension Face Pull|+',
+    vpull: 'nC Lat Pulldown;hW Pull-Up|p;mC Close Grip Lat Pulldown;hW Chin-Ups|p;nM Assisted Pull Ups;oW Negative Pull Ups|p;mR Band Kneeling Pulldown|+',
+    hpull: 'hB Bent-Over Barbell Row;nC Seated Cable Row;mD Single-Arm Dumbbell Row;nM Chest-Supported Machine Row;mD Chest-Supported Dumbbell Row|b;mK One Arm Kettlebell Row;mB Inverted Row;mS Suspension Row|+;mR Banded Standing Row|+;mX Backpack Row|+',
+    shrug: 'hD Dumbbell Shrug;hB Barbell Shrug',
+    biceps: 'nD Dumbbell Bicep Curl;mC Cable Curl;hE EZ-Bar Curl;mB Barbell Curl;mD Dumbbell Hammer Curl;yD Incline Dumbbell Curl|b;nM Machine Bicep Curl;mK Kettlebell Curl;mR Band Curl|+;mS Suspension Bicep Curl|+;mX Backpack Curls|+',
+    triceps: 'nC Cable Tricep Pushdown;mC Cable Overhead Tricep Extension;hB Skull Crusher|b;mD Overhead Tricep Extension;hB Close-Grip Bench Press|b;nM Machine Triceps Extension;mB Barbell Overhead Extension;hD Dumbbell Skull Crusher|b;mK Kettlebell Overhead Tricep Extension;mS Suspension Triceps Extension|+;nW Bench Dips|+;hW Diamond Push Ups|+',
+    abs: 'mC Cable Crunch;hW Hanging Knee Raise|p;nM Machine Seated Crunch;nW Plank;mW Reverse Crunches;nW Dead Bug;mW Crunches'
+  };
+  const POOL = {}, SLOT = {};
+  for (const s in RAW) POOL[s] = RAW[s].split(';').map(t => { const [a, f = ''] = t.split('|'); SLOT[a.slice(3) + '|' + EQ[a[1]]] ??= s; return { lv: a[0], eq: EQ[a[1]], n: a.slice(3), late: f.includes('+'), bench: f.includes('b'), bar: f.includes('p') }; });
+  const KIN = { squat: ['quad2', 'lunge'], quad2: ['lunge', 'squat'], lunge: ['quad2', 'squat'], legext: ['quad2', 'lunge', 'squat'], hinge: ['legcurl', 'glute'], legcurl: ['hinge', 'glute'], glute: ['hinge'], incline: ['hpress'], fly: ['incline', 'hpress'], vpull: ['hpull'], hpull: ['vpull'], latraise: ['reardelt'], reardelt: ['latraise'] };
+  const RANK = { squat: 0, lunge: 0, quad2: 0, hinge: 0, hpress: 0, incline: 0, vpress: 0, vpull: 0, hpull: 0, biceps: 2, triceps: 2, calf: 2, shrug: 2, abs: 3 }, rank = s => RANK[s] ?? 1;
+  /* Most important first. A short workout takes the front of the list; the finished day is then put in order, big lifts first. */
+  const DAY = {
+    F1: ['Whole body 1', 'Day 1', 'squat hpress hpull legcurl abs triceps latraise calf biceps glute'],
+    F2: ['Whole body 2', 'Day 2', 'hinge vpress vpull quad2 calf biceps incline triceps abs reardelt calf abs'],
+    F3: ['Whole body 3', 'Day 3', 'lunge incline hpull glute abs biceps latraise triceps calf legcurl'],
+    U1: ['Upper body 1', 'Upper 1', 'hpress hpull vpress vpull biceps triceps latraise reardelt fly abs calf'],
+    U2: ['Upper body 2', 'Upper 2', 'vpull incline hpull vpress triceps biceps reardelt fly latraise abs calf'],
+    L1: ['Lower body 1', 'Lower 1', 'squat hinge calf abs legext legcurl lunge glute abs'],
+    L2: ['Lower body 2', 'Lower 2', 'quad2 glute legcurl calf abs lunge legext hinge abs'],
+    PS: ['Chest and shoulders', 'Chest', 'hpress vpress incline triceps latraise fly triceps abs reardelt calf abs'],
+    PL: ['Back and biceps', 'Back', 'vpull hpull biceps reardelt hpull biceps shrug abs vpull abs'],
+    LG: ['Legs', 'Legs', 'squat hinge calf abs quad2 legcurl glute legext lunge']
+  };
+  const COUNT = { new: { 45: 6, 60: 8, 75: 9 }, while: { 45: 7, 60: 8, 75: 9 }, years: { 45: 7, 60: 8, 75: 9 } };
+  const BENCH = /bench|incline|decline|seated|preacher|hip thrust|chest.supported|skull/i, FREE = ['Barbell', 'EZ bar', 'Dumbbells', 'Kettlebells'];
+  /* which slot an exercise from the person's own history belongs to */
+  function slotOf(x) {
+    const s = SLOT[x.n + '|' + x.eq], n = x.n, t = (...l) => { const q = l.find(z => z[0].test(n)); return q && q[1]; }; if (s) return s;
+    switch (x.mu) {
+      case 'Chest': return t([/fly|flies|flye|pec.?dec|crossover/i, 'fly'], [/incline|low.to.high/i, 'incline'], [/press|push.?up|dip/i, 'hpress']);
+      case 'Back': return t([/shrug/i, 'shrug'], [/pull.?over|straight.?arm|muscle.?up/i, ''], [/pull.?down|pull.?up|chin.?up/i, 'vpull'], [/row/i, 'hpull']);
+      case 'Shoulders': return t([/rear|reverse|face pull/i, 'reardelt'], [/lateral|side raise/i, 'latraise'], [/push press|jerk|clean|snatch|landmine/i, ''], [/press/i, 'vpress']);
+      case 'Quads': return t([/extension/i, 'legext'], [/jump|sissy|pistol|wall/i, ''], [/lunge|split|step.?up/i, 'lunge'], [/leg press|hack|pendulum|belt/i, 'quad2'], [/squat/i, 'squat']);
+      case 'Hamstrings': return t([/curl/i, 'legcurl'], [/deadlift/i, 'hinge']);
+      case 'Glutes': return t([/deadlift/i, 'hinge'], [/thrust|bridge|kick.?back/i, 'glute']);
+      case 'Calves': return t([/raise|press|extension/i, 'calf']);
+      case 'Biceps': return t([/curl/i, 'biceps']);
+      case 'Triceps': return t([/push.?down|press.?down|extension|skull|dip|close|kick.?back/i, 'triceps']);
+      case 'Abs': return t([/crunch|knee raise|leg raise|plank|sit.?up|roll.?out/i, 'abs']);
+    }
+  }
+  /* o: days, exp (new, while, years), len (minutes), have (kit names), list (all exercises), can(x), fam ({id: times done lately}), secs(plan line), base (seconds before the first set) */
+  function make(o) {
+    const has = k => o.have.includes(k), bench = has('Dumbbells and bench') || has('Machines'), key = new Map(o.list.map(x => [x.n + '|' + x.eq, x])), used = {}, top = o.exp === 'new' ? 2 : 3, own = {};
+    for (const x of o.list) if (o.fam[x.id] && x.k !== 'm' && o.can(x) && (bench || !FREE.includes(x.eq) || !BENCH.test(x.n)) && (has('Machines') || x.eq !== 'Bodyweight' || !/\bdips?\b/i.test(x.n))) { const s = slotOf(x); if (s) (own[s] = own[s] || []).push(x); }
+    for (const s in own) own[s].sort((a, b) => o.fam[b.id] - o.fam[a.id] || a.n.localeCompare(b.n));
+    const LV = { new: 'nmo', while: 'nmh', years: 'nmhy' }[o.exp], OPT = {};
+    for (const s in POOL) {
+      let l = POOL[s].filter(q => (!q.bench || bench) && (!q.bar || has('Pull-up bar'))).map(q => ({ ...q, x: key.get(q.n + '|' + q.eq) })).filter(q => q.x && o.can(q.x)), a = l.filter(q => LV.includes(q.lv));
+      if (o.exp === 'new') { a.sort((p, q) => (p.lv === 'm' ? 1 : 0) - (q.lv === 'm' ? 1 : 0)); if (!a.some(q => !q.late)) a = [...l.filter(q => q.lv === 'h' && !q.late && !q.bar), ...a]; }      // a plain barbell lift beats nothing at all
+      const good = a.filter(q => !q.late).map(q => q.x), mine = own[s] || [];
+      OPT[s] = { good: [...mine, ...good.filter(x => !mine.includes(x))], late: a.filter(q => q.late && !mine.includes(q.x)).map(q => q.x), n: top };
+    }
+    const pick = (s, day) => {
+      const names = new Set(day.map(d => d.x.n)), from = (l, n) => { l = l.filter(x => !names.has(x.n)).slice(0, n); return l.length ? l.reduce((a, b) => (used[b.id] || 0) < (used[a.id] || 0) ? b : a) : null; }, chain = [s, ...(KIN[s] || [])];
+      for (const k of ['good', 'late']) for (const z of chain) { const x = from(OPT[z][k], OPT[z].n); if (x) return { x, s: z }; }
+      return null;
+    };
+    const pulls = OPT.vpull.good.length + OPT.hpull.good.length, parts = pulls > 2 && OPT.hpress.good.length + OPT.incline.good.length > 1 && OPT.biceps.good.length && OPT.squat.good.length + OPT.quad2.good.length > 1, skilled = o.exp !== 'new' && parts;
+    const thin = !pulls || !OPT.hpress.good.length;      // little to work with: whole-body days spread it best
+    const week = { 2: ['F1', 'F2'], 3: o.exp === 'years' && parts ? ['PS', 'LG', 'PL'] : ['F1', 'F2', 'F3'], 4: thin ? ['F1', 'F2', 'F3', 'F1'] : ['U1', 'L1', 'U2', 'L2'], 5: thin ? ['F1', 'F2', 'F3', 'F1', 'F2'] : skilled ? ['PS', 'PL', 'LG', 'U1', 'L2'] : ['U1', 'L1', 'F3', 'U2', 'L2'] }[o.days];
+    const goal = o.len * 60 * (o.exp === 'new' ? .9 : 1), most = COUNT[o.exp][o.len];
+    return week.map((d, i) => {
+      let [name, short, slots] = DAY[d], day; slots = slots.split(' '); if (thin) [name, short] = [`Whole body ${i + 1}`, `Day ${i + 1}`]; else if (o.days === 5) { if (d === 'F3') [name, short] = ['Whole body', 'Whole']; else if (skilled && d === 'U1') [name, short] = ['Upper body', 'Upper']; else if (skilled && d === 'L2') [name, short] = ['Lower body', 'Lower']; }
+      const time = () => day.reduce((a, e) => a + o.secs({ x: e.x.id, min: e.min, max: e.max }), o.base), was = { ...used };
+      for (const [min, max] of [[2, 2], [1, 2], [1, 1]]) {      // two sets each; fewer only when long rests would push a main movement out
+        day = []; for (const k in used) delete used[k]; Object.assign(used, was);
+        for (const s of slots) { if (day.length >= most) break; const q = pick(s, day); if (!q) continue; day.push({ ...q, min, max }); if (time() > goal * 1.03) { day.pop(); if (day.length >= 5) break; continue; } used[q.x.id] = (used[q.x.id] || 0) + 1; }
+        if (day.length >= Math.min(5, slots.length)) break;
+      }
+      day.sort((a, b) => rank(a.s) - rank(b.s));
+      let cap = goal; const grow = (l, k) => { for (const e of l) { const was = [e.min, e.max]; if (e.max < 3) e.max = 3; else if (k && e.min < 3) e.min = 3; else continue; if (time() > cap) [e.min, e.max] = was; } }, big = day.filter(e => !rank(e.s)), rest = day.filter(e => rank(e.s));
+      if (day.every(e => e.min === 2)) { grow(big); if (o.exp !== 'new') grow(big, true); grow(rest); }      // spare time goes to a third set, big lifts first
+      return { name, short, ex: day.map(e => ({ x: e.x.id, min: e.min, max: e.max, ...(e.x.n === 'Plank' && o.exp === 'new' ? { lo: 20, hi: 45 } : {}) })), s: day.map(e => e.s) };
+    });
+  }
+  return { make, slotOf, rank, POOL };
+})();
