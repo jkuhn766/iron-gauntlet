@@ -48,3 +48,5 @@ nav{position:fixed;z-index:2;left:max(14px,calc(50% - 226px));right:max(14px,cal
 .xp{position:absolute;left:0;bottom:0;width:80px;height:80px}.xp .th{width:100%;height:100%;border-radius:18px}.solo .xp{width:64px;height:64px;bottom:-8px}
 .add0{display:flex;align-items:center;justify-content:center;font-size:1.0625rem;white-space:nowrap}.add0 input{min-width:2.2ch;min-height:36px;font-weight:650}.add0 .lnk.in{min-width:0}.new .add0{font-size:1.25rem}.new .add0 .lnk.in{font-size:1.25rem}
 .by{margin:8px 0 0}.by:not([hidden])+.why{display:none}.by[hidden]{display:none}.by select{background:var(--p);border:0;border-radius:14px;min-height:46px;padding:6px 12px;font-size:1.0625rem;color:var(--b);box-shadow:inset 0 0 0 1px var(--e)}
+.was{display:block;font-size:.9375rem;color:var(--m)}.won .was{margin-bottom:4px}
+.add0 input{border-bottom-color:transparent;background:linear-gradient(currentColor,currentColor) center calc(50% + 11px)/1.2ch 1px no-repeat}.old .add0{font-size:1rem;margin-top:-4px}.old .add0 input{min-width:1.8ch}.old .add0 .lnk.in{padding:0 2px}

@@ -147,7 +147,8 @@ const Rules = (() => {
   return { E, mult, score, raw, match, weights, Lift, next, second, lighter, decide, counted, odd, stalled, stallNow, past, light, r2 };
 })();
 
-/* Trophies, worked out from the log alone. log: [{d: day number, ex: [{k, m, sets: [[load or null, reps]]}]}], oldest first */
+/* Trophies, worked out from the log alone. log: [{d: day number, ex: [{k, m, old, sets: [[load or null, reps, plain]]}]}], oldest first.
+   old: logged before this lift counted, so it earns nothing but a new best must still beat it. plain: no added weight on a lift that earns only with it */
 const Trophies = (() => {
   const LEVELS = { Prometheus: [1], Milestone: [10, 25, 50, 100, 250, 500], 'Steady March': [4, 8, 12, 26, 52], Laurel: [1, 10, 25, 50, 100], Panoply: [1, 10, 25, 50], "Milo's Calf": [10, 25, 50], Odyssey: [1], Janus: [1, 2, 3, 4, 5] };
   const MAIN = ['Chest', 'Back', 'Shoulders', 'Legs'], monday = d => d - ((d + 3) % 7 + 7) % 7;      // day 0 was a Thursday
@@ -170,14 +171,15 @@ const Trophies = (() => {
       lastDay = d; let best = null;
       for (const e of real) {
         if (MAIN.includes(e.m)) seen[e.m] = d;
-        const a = e.sets[0], b = e.sets[1], sc = s => s[0] * Rules.mult(s[1]), [w, r] = b && a[0] && b[0] && b[0] > a[0] && sc(b) > sc(a) ? b : a;
+        const a = e.sets[0], b = e.sets[1], sc = s => s[0] * Rules.mult(s[1]), [w, r, plain] = b && a[0] && b[0] && b[0] > a[0] && sc(b) > sc(a) ? b : a;
         if (w === null || w <= 0 || r < 4 || r > 15) continue;
-        const v = sc([w, r]), p = past[e.k] = past[e.k] || [], avg = p.length >= 3 ? (p[p.length - 1] + p[p.length - 2] + p[p.length - 3]) / 3 : 0;
+        const v = sc([w, r]); if (e.old) { top[e.k] = Math.max(top[e.k] || 0, v); continue; }
+        const p = past[e.k] = past[e.k] || [], avg = p.length >= 3 ? (p[p.length - 1] + p[p.length - 2] + p[p.length - 3]) / 3 : 0;
         if (avg && Math.abs(v / avg - 1) > .25) continue;
-        if (avg && v > top[e.k] + 1e-9) best = best || e.k;
+        if (avg && !plain && v > top[e.k] + 1e-9) best = best || e.k;
         p.push(v); top[e.k] = Math.max(top[e.k] || 0, v);
         if (p.length === 3) base[e.k] = (p[0] + p[1] + p[2]) / 3;
-        if (base[e.k]) { const g = Math.round((v / base[e.k] - 1) * 1e8) / 1e6; milo = Math.max(milo, g); give(d, "Milo's Calf", g, e.k); }
+        if (base[e.k] && !plain) { const g = Math.round((v / base[e.k] - 1) * 1e8) / 1e6; milo = Math.max(milo, g); give(d, "Milo's Calf", g, e.k); }
       }
       if (best && fresh) { laurels++; give(d, 'Laurel', laurels, best); }
       if (MAIN.every(m => m in seen && d - seen[m] < 14) && armourFrom !== monday(d)) { armour++; armourFrom = monday(d); give(d, 'Panoply', armour); }

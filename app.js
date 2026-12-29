@@ -1,6 +1,6 @@
 'use strict';
 /* Iron Gauntlet. Screens and taps. The rules are in rules.js, plan making in plan.js, saving in store.js, exercises, plans and help in data.js, the feedback address in config.js. */
-const APP = '1.6.0', FEEDBACK = CONFIG.feedback, TESTING = true, DAY = 864e5, $ = s => document.querySelector(s);
+const APP = '1.7.0', FEEDBACK = CONFIG.feedback, TESTING = true, DAY = 864e5, $ = s => document.querySelector(s);
 const ua = navigator.userAgent, IOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), ANDROID = /Android/.test(ua);
 const INSTALLED = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -9,6 +9,7 @@ const r2 = Rules.r2, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), plural = 
 
 /* ---------- patch notes: shown under You, What's new, and kept in step with app-tests/patch-notes.md ---------- */
 const NEWS = [
+  ["1.7.0", "29 December 2026", ["Every pull-up and chin-up, whatever the grip, now works like the regular Pull-Up, including suggesting when to add weight.", "Added weight on bench dips and push-ups now counts towards the Champion (new best) and Titan (one exercise, up from where you started) trophies. Your body weight counts as part of the lift.", "For these exercises, trophies count from workouts you log from now on. Trophies you already have stay.", "Trophies have plain names now, such as Workhorse for workouts done and Champion for a new best. The old name sits underneath, and nothing you earned has changed."]],
   ["1.6.0", "29 December 2026", ["Pull-ups, chin-ups, dips and push-ups now start at 0 added. Tap the 0 to add weight.", "Added weight? Pick how: Dumbbell, Weight belt, Plate, Weighted vest or Other. We remember it for each exercise, and past workouts show it.", "Bench dips, neutral grip and wide grip pull-ups can take added weight too."]],
   ["1.5.0", "29 December 2026", ["What can you use? now has a No equipment, just me choice. One tap gives you a plan built on bodyweight moves."]], ["1.4.0", "29 December 2026", ["Make my plan now asks what kind of plan you like: Full body, Upper / lower, Push / pull, or Body part split. Any kind works with 2 to 5 days.", "Every exercise now has a picture, including your own and the ones you brought in.", "Where we have no drawing of the exact exercise, lists show the closest one we have, or the muscle it works.", "How to do it only shows a drawing of the same movement. Otherwise you see the muscle and the equipment, so nobody copies the wrong form."]],
   ["1.3.0", "29 December 2026", ["Exercise pictures. Every exercise list now has a small drawing on the left, so you can spot the one you want.", "Tap the drawing beside the circles in a workout for how to do it, with the start and finish side by side.", "The drawings are kept on your phone and work without a signal. They arrive in the background the first time.", "About 6 in 10 exercises have a drawing. The rest show a plain dumbbell."]],
@@ -18,13 +19,15 @@ const NEWS = [
 ];
 
 /* ---------- data ---------- */
-const LIST = DB.x.map(x => ({ id: x[0], n: x[1], eq: DB.eq[x[2]], mu: DB.mu[x[3]], sub: x[4], lo: x[5], hi: x[6], k: x[7], f: x[8], how: x[9] })), BYID = new Map(LIST.map(x => [x.id, x]));
+/* every unassisted pull-up and chin-up works like the regular one (k 'b'), also those that were reps only before 1.7.0; "was" remembers that */
+const pullB = x => x.k === 'r' && ['Bodyweight', 'Rings'].includes(x.eq) && /\b(pull|chin).?ups?\b/i.test(x.n) && !/assist|raise|band/i.test(x.n) ? { ...x, k: 'b', was: 'r' } : x;
+const LIST = DB.x.map(x => pullB({ id: x[0], n: x[1], eq: DB.eq[x[2]], mu: DB.mu[x[3]], sub: x[4], lo: x[5], hi: x[6], k: x[7], f: x[8], how: x[9] })), BYID = new Map(LIST.map(x => [x.id, x]));
 const DEF = () => ({ v: 1, tidy: 1, setup: { place: 'Gym', equip: null, days: 3, exp: null, len: null, kind: null, done: false }, set: { unit: 'lb', big: 180, medium: 120, small: 90, timer: true, sound: true, over: true, awake: true, warm: true, drop: 20, barbell: 5, dumbbell: 5, machine: 10 }, plan: null, pos: 0, draft: null, easy: 0, bw: [], gyms: [{ id: 'g1', n: 'Main gym' }], gym: 'g1', mach: {}, cur: {}, by: {}, custom: [], ranges: {}, hideSafety: false, seenAdd: false });
 let S = DEF(), W = [], A = null, stack = [{ s: 'first', p: {} }], T = null, switching = null, installEvt = null, imp = null, fin = null;
 const data = () => ({ state: S, log: W, now: A });
 let full = false;
 function save(...what) { const ok = Store.save(data(), what.length ? what : undefined); if (!ok && !full) { full = true; note('This phone is out of room. Save a copy of your log now.'); } if (ok) full = false; }
-const X = id => BYID.get(id) || S.custom.find(c => c.id === id) || { id, n: 'Exercise', eq: 'Misc', mu: '', sub: '', lo: 8, hi: 12, k: 'w', f: 0, how: '' };
+const X = id => BYID.get(id) || pullB(S.custom.find(c => c.id === id) || { id, n: 'Exercise', eq: 'Misc', mu: '', sub: '', lo: 8, hi: 12, k: 'w', f: 0, how: '' });
 const GROUP = { Quads: 'Legs', Hamstrings: 'Legs', Glutes: 'Legs' }, group = m => GROUP[m] || m;
 const PERGYM = ['Machine', 'Cable', 'Smith machine'], perGym = x => PERGYM.includes(x.eq);
 const mkey = (id, g, m) => (perGym(X(id)) ? g : '*') + '|' + id + '|' + (m || 0), keyParts = k => { const [g, x, m] = k.split('|'); return { g, x, m: +m }; };
@@ -38,10 +41,12 @@ const restOf = e => e.rest || S.set[size(X(e.x))];
 const range = (id, pe) => { const x = X(id), r = S.ranges[id]; return r ? { lo: r[0], hi: r[1] } : pe && pe.lo ? { lo: pe.lo, hi: pe.hi } : { lo: x.lo, hi: x.hi }; };
 const bwNow = u => { const b = S.bw.length ? S.bw.reduce((a, c) => c.t >= a.t ? c : a) : null; return b ? conv(b.w, b.u, u) : null; };
 /* body-weight lifts that can take added weight. The reps-only ones (k 'r') keep their reps-only suggestions; the weight is just carried along */
-const canAdd = x => x.k === 'b' || (x.k === 'r' && ['Bodyweight', 'Rings'].includes(x.eq) && (/\bdips?\b|\b(pull|chin).?ups?\b/i.test(x.n) ? !/assist|raise|band/i.test(x.n) : /push.?ups?\b/i.test(x.n) && !/wall|knee|clap|plyo|jump|ball|dome|incline|handstand|pike|plus|negative|assist|band/i.test(x.n)));
+const canAdd = x => x.k === 'b' || (x.k === 'r' && ['Bodyweight', 'Rings'].includes(x.eq) && (/\bdips?\b/i.test(x.n) ? !/assist|raise|band/i.test(x.n) : /push.?ups?\b/i.test(x.n) && !/wall|knee|clap|plyo|jump|ball|dome|incline|handstand|pike|plus|negative|assist|band/i.test(x.n)));
 const noLoad = x => ['r', 's', 'm'].includes(x.k) && !canAdd(x);
 const BY = [['dumbbell', 'Dumbbell'], ['belt', 'Weight belt'], ['plate', 'Plate'], ['vest', 'Weighted vest'], ['other', 'Other']], okBy = v => BY.some(b => b[0] === v), byTxt = s => s.w > 0 && okBy(s.by) ? ', ' + BY.find(b => b[0] === s.by)[1].toLowerCase() : '';
 const bySel = (attr, v, w) => `<div class="by" ${w > 0 ? '' : 'hidden'}><select ${attr} aria-label="How are you adding it?"><option value="">How are you adding it?</option>${BY.map(b => `<option value="${b[0]}"${b[0] === v ? ' selected' : ''}>${b[1]}</option>`).join('')}</select></div>`;
+/* lifts that count for strength trophies only since 1.7.0: an entry logged since then carries cnt */
+const late = x => x.was === 'r' || (x.k === 'r' && canAdd(x)), bodyIn = x => usesBw(x) || canAdd(x);
 const usesBw = x => x.k === 'b' || x.k === 'a' || !!(x.f & 4);
 const dayNo = t => { const d = new Date(t); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY); }, today = () => dayNo(Date.now());
 
@@ -111,7 +116,7 @@ function sessions(key, before = Infinity) {                   // every past sess
 const isReps = (x, u) => ['r', 's', 'm'].includes(x.k) || ((x.k === 'b' || x.k === 'a') && bwNow(u) === null);
 function sess(e, x, u, w) {
   const bw = usesBw(x) ? (e.bw != null ? conv(e.bw, e.u, u) : bwNow(u) || 0) : 0, repsOnly = isReps(x, u);
-  let s = real(e).map(q => ({ w: q.w == null ? null : conv(q.w, e.u, u), r: q.r, tw: q.tw == null ? null : conv(q.tw, e.u, u), tr: q.tr }));
+  let s = real(e).map(q => ({ w: q.w == null ? (x.was ? 0 : null) : conv(q.w, e.u, u), r: q.r, tw: q.tw == null ? null : conv(q.tw, e.u, u), tr: q.tr }));
   if (repsOnly) s = s.map(q => ({ ...q, w: q.w || 0, tw: q.tr ? q.w || 0 : null })); else s = s.filter(q => q.w !== null && (x.k !== 'w' || q.w > 0));
   if (!s.length) return null;
   const c = repsOnly ? s[0] : Rules.counted(s, bw), sc = repsOnly ? null : Rules.score(c.w + bw, c.r), a = s[0], b = s[1], sa = !repsOnly && Rules.score(a.w + bw, a.r), sb = b && !repsOnly && Rules.score(b.w + bw, b.r);
@@ -137,7 +142,7 @@ function suggest(key, rg, now = Date.now()) {                  // the suggestion
 const dropFactor = ss => { const d = ss.filter(s => s.drop).map(s => s.drop); return d.length >= 3 ? clamp(d.reduce((a, b) => a + b, 0) / d.length, .85, 1) : .95; };
 function prep(e) {                                              // fills in both circles for the next set
   const x = X(e.x), done = real(e), key = mkey(e.x, A.w.g, e.m); e.u = done.length ? e.u : unitOf(key);
-  const rg = range(e.x, e), q = suggest(key, rg, A.w.t0); if (!done.length || e.bw == null) e.bw = usesBw(x) ? bwNow(e.u) : null;
+  const rg = range(e.x, e), q = suggest(key, rg, A.w.t0); if (!done.length || e.bw == null) e.bw = bodyIn(x) ? bwNow(e.u) : null;
   if (!done.length) {
     e.easy = S.easy > Date.now() || undefined; e.tg = q.t;
     e.cur = q.t.k === 'first' || q.t.k === 'fresh' ? { sel: 'new', first: true, w: null, r: x.k === 's' || x.k === 'm' ? rg.lo : q.L.mid } : { sel: 'old', old: { w: q.last.w, r: q.last.r }, nu: { w: q.t.w, r: q.t.r }, w: q.last.w, r: q.last.r };
@@ -194,6 +199,7 @@ function done(sure) {
   const s = { w: noLoad(x) || (canAdd(x) && !c.w) ? 0 : x.k === 'w' ? c.w || null : c.w, r: c.r, t: Date.now() };
   if (canAdd(x) && s.w > 0 && okBy(S.by[e.x])) s.by = S.by[e.x];
   if (!c.first) { s.tw = c.nu.w; s.tr = c.nu.r; }
+  if (late(x) && !e.sets.length) e.cnt = 1;
   const first = !real(e).length; e.sets.push(s); A.n = (A.n || 0) + 1;
   if (first && s.w !== null && !e.easy && !(e.tg.back || e.tg.stall || e.tg.jump || /^away/.test(e.tg.k))) { const before = sessions(mkey(e.x, A.w.g, e.m), A.w.t0).filter(q => q.sc).map(q => q.sc); if (!isReps(x, e.u) && Rules.odd(Rules.score(s.w + (e.bw || 0), s.r), before)) e.odd = 'ask'; }
   const mate = e.ss && A.w.ex[A.i + 1];
@@ -232,11 +238,14 @@ function freeAwake() { if (lock) { lock.release().catch(() => { }); lock = null;
 /* ---------- trophies and progress ---------- */
 const ORDER = ['Prometheus', 'Janus', 'Odyssey', "Milo's Calf", 'Steady March', 'Milestone', 'Panoply', 'Laurel'];
 function trophies() {
-  const mine = bwNow('kg');
-  return Trophies.run(alive().sort((a, b) => a.t0 - b.t0).map(w => ({ d: dayNo(w.t0), ex: w.ex.map(e => { const x = X(e.x); return { k: mkey(e.x, w.g, e.m), m: group(x.mu), sets: real(e).map(s => { let l = ['w', 'b', 'a'].includes(x.k) && s.w !== null ? kilos(s.w, e.u) : null; if (l !== null && usesBw(x)) { const b = e.bw != null ? kilos(e.bw, e.u) : mine; l = b ? l + b : x.f & 4 ? l : null; } return [l || null, s.r]; }) }; }) })));
+  const mine = bwNow('kg'), ws = alive().sort((a, b) => a.t0 - b.t0), then = {};      // then: body weight when a late lift first counted, so its older sets keep one fixed value
+  for (const w of ws) for (const e of w.ex) if (e.cnt && e.bw != null && !(e.x in then)) then[e.x] = kilos(e.bw, e.u);
+  return Trophies.run(ws.map(w => ({ d: dayNo(w.t0), ex: w.ex.map(e => { const x = X(e.x); return { k: mkey(e.x, w.g, e.m), m: group(x.mu), old: late(x) && !e.cnt, sets: real(e).map(s => { if (late(x)) { const b = e.cnt && e.bw != null ? kilos(e.bw, e.u) : e.cnt ? mine : then[e.x] || mine; return [b ? kilos(s.w || 0, e.u) + b : null, s.r, x.k === 'r' && !(s.w > 0)]; } let l = ['w', 'b', 'a'].includes(x.k) && s.w !== null ? kilos(s.w, e.u) : null; if (l !== null && usesBw(x)) { const b = e.bw != null ? kilos(e.bw, e.u) : mine; l = b ? l + b : x.f & 4 ? l : null; } return [l || null, s.r]; }) }; }) })));
 }
+/* the names people see; the log and the rules keep the old ones, shown small underneath */
+const TRONAME = { Prometheus: 'First Step', Milestone: 'Workhorse', 'Steady March': 'Iron Streak', Laurel: 'Champion', Panoply: 'Full Armor', "Milo's Calf": 'Titan', Odyssey: 'Comeback', Janus: 'Veteran' };
 const troLine = g => { const n = g.x ? X(keyParts(g.x).x).n : ''; return { Prometheus: 'Your first workout. This is your spark.', Janus: `${plural(g.level, 'year')} since your first workout.`, Odyssey: 'The long way home still counts.', "Milo's Calf": `Up ${g.level}% on ${n}.`, 'Steady March': `${g.level} good weeks.`, Milestone: `${g.level} workouts done.`, Panoply: g.level === 1 ? 'Your whole body, within two weeks.' : `Your whole body, ${g.level} times.`, Laurel: `Your best yet on ${n}.` }[g.name]; };
-const troShort = g => ({ Prometheus: 'First workout', Janus: plural(g.level, 'year'), Odyssey: 'Welcome back', "Milo's Calf": `Up ${g.level}%`, 'Steady March': `${g.level} weeks`, Milestone: `${g.level} workouts`, Panoply: g.level === 1 ? 'Whole body' : `Whole body, ${g.level} times`, Laurel: plural(g.level, 'new best') }[g.name]);
+const troShort = g => ({ Prometheus: 'First workout', Janus: plural(g.level, 'year'), Odyssey: 'Welcome back', "Milo's Calf": `Up ${g.level}%`, 'Steady March': `${g.level} weeks`, Milestone: `${g.level} workouts done`, Panoply: g.level === 1 ? 'Whole body' : `Whole body, ${g.level} times`, Laurel: plural(g.level, 'new best') }[g.name]);
 const monday = () => Trophies.monday(today()), goal = () => S.plan ? (S.plan.own ? S.setup.days : Math.min(S.setup.days, S.plan.days.length)) : 0;
 const weekDays = () => { const s = new Set(), a = monday(), b = today(); return alive().filter(w => { const d = dayNo(w.t0); if (d < a || d > b || s.has(d)) return false; s.add(d); return true; }); };
 function allKeys() { const m = new Map(); for (const w of alive()) for (const e of w.ex) if (real(e).length) { const k = mkey(e.x, w.g, e.m); m.set(k, Math.max(m.get(k) || 0, w.t0)); } return [...m].sort((a, b) => b[1] - a[1]).map(a => a[0]); }
@@ -340,7 +349,7 @@ const askLine = (q, ...b) => `<div class="ask"><span>${esc(q)}</span><i>${b.join
 function quietLine(e, x) {
   const key = mkey(e.x, A.w.g, e.m), none = !real(e).length;
   if (e.ask) return askLine(e.ask, lnk('askyes', 'Yes'), lnk('askfix', 'Fix it'));
-  if ((x.k === 'b' || x.k === 'a') && bwNow(e.u) === null) return askLine('What do you weigh? It counts as part of the lift.', lnk('askbw', 'Tap to add'));
+  if ((x.k === 'b' || x.k === 'a' || (canAdd(x) && e.cur.w > 0)) && bwNow(e.u) === null) return askLine('What do you weigh?', lnk('askbw', 'Tap to add'));
   if (e.odd === 'ask') return askLine('Different machine or gym?', lnk('oddyes', 'Yes', 'now'), lnk('oddno', 'No', 'now'));
   const pend = none && lastOdd(e.x, A.w.g, e.m); if (pend) return askLine('Last time looked very different. Different machine or gym?', lnk('oddyes', 'Yes', pend.id), lnk('oddno', 'No', pend.id));
   if (none && ['up', 'climb', 'climbmax', 'expect', 'top', 'toobig'].includes(e.tg.k) && perGym(x)) { const l = (S.mach[key] && S.mach[key].list) || [], w = Math.abs(e.cur.old.w); if (!l.some(v => x.k === 'a' ? v < w : v > w)) return askLine('What is the next weight up?', lnk('asknext', 'Tap to add')); }
@@ -425,7 +434,7 @@ const SCREEN = {
   finished: () => {
     const w = W.find(q => q.id === fin.id), g = fin.got[0], gl = goal(), pend = w.ex.find(e => e.odd === 'ask'), up = betterThanLast(w);
     const q = fin.odd && w.use === undefined ? askLine('Use this one for suggestions?', lnk('useyes', 'Yes'), lnk('useno', 'No')) : pend ? askLine(`${X(pend.x).n} was very different. Different machine or gym?`, lnk('oddyes', 'Yes', w.id), lnk('oddno', 'No', w.id)) : S.easy < Date.now() && downNow() ? '<p class="why">Fancy an easy week? One light set of each. Your targets will wait. Tap Plans, then Take an easy week.</p>' : '';
-    return `<div class="scr c"><h2 class="top">Well done</h2><p class="lead">That's workout number ${alive().length}.</p>${g ? `<div class="medal">${medal(g.name, 180)}</div><p class="cheer won"><span>New trophy</span><b>${esc(g.name)}</b>${esc(troLine(g))}${fin.got.length > 1 ? `<span>and ${fin.got.length - 1} more</span>` : ''}</p>` : `<div class="dial">${ring(w.ex.length, w.ex.length, 'done1')}</div><p class="cheer">${up ? `You lifted more than last time on ${plural(up, 'exercise')}.` : "You showed up. That's what builds it."}</p>`}${gl ? `<p class="lead">${weekDays().length} of ${gl} workouts done this week</p>` : ''}${q}${GROW}${btn('finishok', 'Finish')}${quiet(w.sick ? '<span class="why">Left out of your suggestions. Rest well.</span>' : lnk('sick', 'Sick or slept badly?'))}</div>`;
+    return `<div class="scr c"><h2 class="top">Well done</h2><p class="lead">That's workout number ${alive().length}.</p>${g ? `<div class="medal">${medal(g.name, 180)}</div><p class="cheer won"><span>New trophy</span><b>${esc(TRONAME[g.name])}</b><small class="was">${esc(g.name)}</small>${esc(troLine(g))}${fin.got.length > 1 ? `<span>and ${fin.got.length - 1} more</span>` : ''}</p>` : `<div class="dial">${ring(w.ex.length, w.ex.length, 'done1')}</div><p class="cheer">${up ? `You lifted more than last time on ${plural(up, 'exercise')}.` : "You showed up. That's what builds it."}</p>`}${gl ? `<p class="lead">${weekDays().length} of ${gl} workouts done this week</p>` : ''}${q}${GROW}${btn('finishok', 'Finish')}${quiet(w.sick ? '<span class="why">Left out of your suggestions. Rest well.</span>' : lnk('sick', 'Sick or slept badly?'))}</div>`;
   },
   thoughts: () => small('Help us improve', ['What did you like?', 'What did you dislike?', 'What should we change?'].map((q, i) => `<label class="ql">${q}<textarea class="fld" id="th${i}" maxlength="400"></textarea></label>`).join('') + para('All optional. You see the email before it is sent.') + GROW + btn('thsend', 'Send', 'steel'), { back: 'thskip', backWord: 'Skip' }),
   mail: p => small('Your email should be open', para('Nothing there? Copy these and send them from any email app. Nothing is sent until you send it yourself.') + setrow(esc(FEEDBACK || 'Reply to whoever sent you this app'), '') + (p.text ? `<p class="pre">${esc(p.text)}</p>` : '') + GROW + (FEEDBACK ? btn('copyaddr', 'Copy address', 'steel') : '') + quiet(lnk('copytext', 'Copy message'), lnk('mailagain', 'Open email again'), p.after ? lnk('thskip', 'Carry on') : ''), { noback: p.after }),
@@ -454,11 +463,11 @@ const SCREEN = {
   },
   trophies: () => {
     const t = trophies(), latest = {}; t.got.forEach((g, i) => latest[g.name] = { ...g, i }); const four = Object.values(latest).sort((a, b) => b.i - a.i).slice(0, 4), nx = Trophies.LEVELS.Milestone.find(v => v > t.n);
-    return `<div class="scr tabs"><h2>Trophies</h2>${four.length ? `<div class="cups">${four.map(g => `<div>${medal(g.name, 104)}<b>${esc(g.name)}</b><span>${esc(troShort(g))}</span></div>`).join('')}</div>` : '<p class="lead">Your first trophy is one workout away.</p>'}${t.n && nx ? `<div class="sheet"><h3>Next: ${nx} workouts</h3><p>You have done ${t.n}. No rush.</p></div>` : ''}${GROW}${btn('tab', 'Back to progress', 'steel', 'Progress')}${quiet(lnk('go', 'See all', 'alltro'))}${tabs('Progress')}</div>`;
+    return `<div class="scr tabs"><h2>Trophies</h2>${four.length ? `<div class="cups">${four.map(g => `<div>${medal(g.name, 104)}<b>${esc(TRONAME[g.name])}</b><small class="was">${esc(g.name)}</small><span>${esc(troShort(g))}</span></div>`).join('')}</div>` : '<p class="lead">Your first trophy is one workout away.</p>'}${t.n && nx ? `<div class="sheet"><h3>Next: ${nx} workouts</h3><p>You have done ${t.n}. No rush.</p></div>` : ''}${GROW}${btn('tab', 'Back to progress', 'steel', 'Progress')}${quiet(lnk('go', 'See all', 'alltro'))}${tabs('Progress')}</div>`;
   },
   alltro: () => {
     const t = trophies(), lv = Trophies.LEVELS, last = k => t.have[k] ? lv[k][t.have[k] - 1] : 0, nx = k => lv[k].find(v => v > last(k)), of = (k, v, w = '') => nx(k) ? `${v} of ${nx(k)}${w}` : `${last(k)}${w}, all done`, mc = last("Milo's Calf");
-    return small('All trophies', [['Prometheus', t.n ? 'Done' : '', 'For your first workout'], ['Milestone', of('Milestone', t.n), 'Workouts done, ever'], ['Steady March', of('Steady March', t.march, ' weeks'), 'Good weeks in a row: 2 workouts each'], ['Laurel', of('Laurel', t.laurels), 'Workouts with a new best'], ['Panoply', of('Panoply', t.armour), 'Chest, back, shoulders and legs within 14 days'], ["Milo's Calf", mc ? `${mc}%${nx("Milo's Calf") ? `, next is ${nx("Milo's Calf")}%` : ', all done'}` : 'Next is 10%', 'One exercise, up from where you started'], ['Odyssey', last('Odyssey') ? 'Done' : '', 'For coming back after a long break'], ['Janus', last('Janus') ? plural(last('Janus'), 'year') : '', last('Janus') ? 'For each year since your first workout' : 'For your first year']].map(r => `<div class="row"><span>${esc(r[0])}<small>${esc(r[2])}</small></span><em>${esc(r[1])}</em></div>`).join(''));
+    return small('All trophies', [['Prometheus', t.n ? 'Done' : '', 'For your first workout'], ['Milestone', of('Milestone', t.n), 'Workouts done, ever'], ['Steady March', of('Steady March', t.march, ' weeks'), 'Good weeks in a row: 2 workouts each'], ['Laurel', of('Laurel', t.laurels), 'Workouts with a new best'], ['Panoply', of('Panoply', t.armour), 'Chest, back, shoulders and legs within 14 days'], ["Milo's Calf", mc ? `${mc}%${nx("Milo's Calf") ? `, next is ${nx("Milo's Calf")}%` : ', all done'}` : 'Next is 10%', 'One exercise, up from where you started'], ['Odyssey', last('Odyssey') ? 'Done' : '', 'For coming back after a long break'], ['Janus', last('Janus') ? plural(last('Janus'), 'year') : '', last('Janus') ? 'For each year since your first workout' : 'For your first year']].map(r => `<div class="row"><span>${esc(TRONAME[r[0]])}<small class="was">${esc(r[0])}</small><small>${esc(r[2])}</small></span><em>${esc(r[1])}</em></div>`).join(''));
   },
   myex: p => small('My exercises', `<input class="fld" type="search" data-q="mine" placeholder="Search by name" aria-label="Search by name" value="${esc(p.q || '')}"><div id="res">${mineHtml(p.q || '')}</div>`),
   anex: p => {
@@ -543,7 +552,7 @@ const n0 = (v, d = 0) => typeof v === 'number' && Number.isFinite(v) ? v : d, s0
 function cleanTg(t) { if (!t || typeof t !== 'object') return undefined; const o = { k: s0(t.k, 12) }; for (const k of ['w', 'r']) if (typeof t[k] === 'number') o[k] = t[k]; for (const k of ['back', 'jump', 'stall', 'old']) if (t[k] && typeof t[k] === 'object') { o[k] = { w: n0(t[k].w), r: n0(t[k].r, 1) }; if (t[k].n) o[k].n = n0(t[k].n, 1); } return o; }
 function cleanE(e) {
   const q = { x: e.x, m: n0(e.m), u: unit0(e.u), sets: e.sets.filter(s => s && Number.isFinite(s.r) && s.r > 0).map(s => { const z = { w: Number.isFinite(s.w) ? s.w : null, r: s.r }; for (const k of ['t', 'tw', 'tr']) if (Number.isFinite(s[k])) z[k] = s[k]; if (s.d) z.d = 1; if (okBy(s.by)) z.by = s.by; return z; }) };
-  if (Number.isFinite(e.bw)) q.bw = e.bw; if (e.tg) q.tg = cleanTg(e.tg); if (e.easy) q.easy = true; if (e.odd === 'ask' || e.odd === 'ok') q.odd = e.odd; return q;
+  if (Number.isFinite(e.bw)) q.bw = e.bw; if (e.cnt) q.cnt = 1; if (e.tg) q.tg = cleanTg(e.tg); if (e.easy) q.easy = true; if (e.odd === 'ask' || e.odd === 'ok') q.odd = e.odd; return q;
 }
 function cleanW(w) {
   if (!w || !okId(w.id) || !Number.isFinite(w.t0) || !Array.isArray(w.ex)) return null;
@@ -623,7 +632,7 @@ function fromExport(text) {
     const src = `file:${q.t}:${q.title}`.slice(0, 200), ex = [];
     for (const z of q.ex) {
       let r = z.rows; if (!z.secs) { if (r.length > 1 && r[r.length - 1].r === 1 && r.slice(0, -1).some(s => s.r >= 5)) r = r.slice(0, -1); if (r.every(s => s.r === 1)) r = []; } if (!r.length) continue;       // one lonely rep means "not done"
-      const kind = z.secs ? 's' : z.plain ? 'r' : z.signed ? 'signed' : 'w', x = pickEx(z.n, z.eq, kind, loaded.has(z.eq + '|' + z.n)); ex.push({ x: x.id, m: 0, u: z.u, sets: r.map(s => ({ w: x.k === 'a' ? -Math.abs(s.w) : s.w || (x.k === 'w' ? null : 0), r: s.r })) });
+      const kind = z.secs ? 's' : z.plain ? 'r' : z.signed ? 'signed' : 'w', x = pickEx(z.n, z.eq, kind, loaded.has(z.eq + '|' + z.n)); ex.push({ x: x.id, m: 0, u: z.u, ...(x.was && kind === 'signed' && loaded.has(z.eq + '|' + z.n) ? { cnt: 1 } : {}), sets: r.map(s => ({ w: x.k === 'a' ? -Math.abs(s.w) : s.w || (x.k === 'w' ? null : 0), r: s.r })) });
     }
     q.ids = ex.map(z => [z.x, z.sets.length]); if (have.has(src) || !ex.length) continue; have.add(src); added.push(q.w = { id: uid() + added.length, t0: q.t, t1: q.t + q.len * 6e4, name: q.title.split(' · ')[0].slice(0, 40), g: S.gym, src, ex });
   }
@@ -686,7 +695,7 @@ const ACT = {
   addgym: () => go('ask', { q: 'Add a gym', kind: 'gym' }), addmw: () => go('ask', { q: 'Add a weight', unit: unitOf(P().k), kind: 'mw', k: P().k }), chgw: v => go('ask', { q: 'Change this weight', unit: unitOf(P().k), kind: 'mw', k: P().k, old: +v, val: v, rm: true }), askrm: () => { const p = P(), m = S.mach[p.k]; m.list = m.list.filter(v => v !== p.old); refresh(); save(); back(); },
   asksave: () => {
     const p = P(), raw = $('#av').value.trim(), v = num(raw), kg = p.unit === 'kg'; if (p.unit ? !(v > 0 && v < 5000) : !raw) return note(p.unit ? 'Type a number first.' : 'Give it a name first.');
-    if (p.kind === 'bw') { if (v < (kg ? 25 : 55) || v > (kg ? 400 : 900)) return note('That does not look right. Please check it.'); S.bw = S.bw.filter(b => dayNo(b.t) !== today()); S.bw.push({ t: Date.now(), w: v, u: p.unit }); if (A) for (const e of A.w.ex) if (usesBw(X(e.x)) && real(e).length) e.bw = bwNow(e.u); }
+    if (p.kind === 'bw') { if (v < (kg ? 25 : 55) || v > (kg ? 400 : 900)) return note('That does not look right. Please check it.'); S.bw = S.bw.filter(b => dayNo(b.t) !== today()); S.bw.push({ t: Date.now(), w: v, u: p.unit }); if (A) for (const e of A.w.ex) if (bodyIn(X(e.x)) && real(e).length) e.bw = bwNow(e.u); }
     if (p.kind === 'gym') { const g = { id: 'g' + uid(), n: raw.slice(0, 40) }; S.gyms.push(g); S.gym = g.id; }
     if (p.kind === 'mw') { const m = S.mach[p.k] = S.mach[p.k] || {}, a = m.list && m.list.length ? m.list : usedWeights(p.k); m.list = [...new Set([...a.filter(q => q !== p.old), v])].sort((a, b) => a - b); }
     if (p.kind === 'next') { const e = curE(), a = X(e.x).k === 'a', key = mkey(e.x, A.w.g, e.m), w = Math.abs(e.cur.old.w); if (a ? v >= w : v <= w) return note(`It should be ${a ? 'less help' : 'more'} than ${nf(w)} ${e.u}.`); const m = S.mach[key] = S.mach[key] || {}; m.list = [...new Set([...(m.list || []), w, v])].sort((a, b) => a - b); }
@@ -696,7 +705,7 @@ const ACT = {
   helpp: v => go('helpp', { i: +v }), anex: v => go('anex', { k: v }), pastw: v => go('pastw', { id: v }), pastmore: () => { P().n = (P().n || 60) + 60; render(); }, pastadd: () => go('all', { for: 'past', id: P().id }), binask: () => { P().bin = true; render(); }, binno: () => { P().bin = false; render(); }, binyes: v => { W.find(q => q.id === v).del = Date.now(); save('log'); back(); note('Moved to the bin.'); }, bring: v => { delete W.find(q => q.id === v).del; save('log'); back(); note('It is back.'); },
   pastnext: () => { const d = $('#pd').value.split('-').map(Number), i = +$('#pw').value; if (d.length !== 3 || !d[0]) return note('Pick a day first.'); const t = new Date(d[0], d[1] - 1, d[2], 12).getTime(); if (dayNo(t) > today()) return note('That day has not happened yet.'); const pd = i >= 0 && S.plan.days[i], w = { id: uid(), t0: Math.min(t, Date.now()), name: pd ? pd.name : '', g: S.gym, fresh: true, ex: pd ? pd.ex.map(e => ({ x: e.x, m: curM(e.x), u: unitOf(mkey(e.x, S.gym, curM(e.x))), sets: [] })) : [] }; if (pd) { w.day = i; w.pid = S.plan.id; } W.push(w); save('log'); swap('pastw', { id: w.id }); },
   editset: v => { const [wid, i, j] = v.split('|'); go('editset', { wid, i: +i, j: +j }); }, setdel: () => { const p = P(), w = exFor(p), e = w.ex[p.i]; e.sets.splice(p.j, 1); afterEdit(w, e, p); },
-  setsave: () => { const p = P(), w = exFor(p), e = w.ex[p.i], x = X(e.x), r = Math.round(num($('#sr').value) || 0), f = $('#sw'); let v = f ? num(f.value) : 0; if (!(r > 0) || r > 999) return note('Add the reps first.'); if (v !== null && Math.abs(v) >= 2000) return note('That weight does not look right.'); if (x.k === 'w' && !(v > 0)) v = null; if (x.k !== 'w' && v === null) v = 0; if (x.k === 'a' || (x.k === 'b' && $('#sh').value === '-1')) v = -Math.abs(v); e.u = e.u || unitOf(mkey(e.x, w.g, e.m)); const z = p.j >= 0 ? Object.assign(e.sets[p.j], { w: v, r }) : { w: v, r }, by = $('#sb') && $('#sb').value; if (p.j < 0) e.sets.push(z); if (v > 0 && okBy(by)) z.by = by; else delete z.by; if (usesBw(x) && e.bw == null) e.bw = bwNow(e.u); afterEdit(w, e, p); },
+  setsave: () => { const p = P(), w = exFor(p), e = w.ex[p.i], x = X(e.x), r = Math.round(num($('#sr').value) || 0), f = $('#sw'); let v = f ? num(f.value) : 0; if (!(r > 0) || r > 999) return note('Add the reps first.'); if (v !== null && Math.abs(v) >= 2000) return note('That weight does not look right.'); if (x.k === 'w' && !(v > 0)) v = null; if (x.k !== 'w' && v === null) v = 0; if (x.k === 'a' || (x.k === 'b' && $('#sh').value === '-1')) v = -Math.abs(v); e.u = e.u || unitOf(mkey(e.x, w.g, e.m)); const z = p.j >= 0 ? Object.assign(e.sets[p.j], { w: v, r }) : { w: v, r }, by = $('#sb') && $('#sb').value; if (p.j < 0) { if (late(x) && !e.sets.length) e.cnt = 1; e.sets.push(z); } if (v > 0 && okBy(by)) z.by = by; else delete z.by; if (bodyIn(x) && e.bw == null) e.bw = bwNow(e.u); afterEdit(w, e, p); },
   file: () => { const f = $('#file'); f.value = ''; f.click(); }, usePlan: () => { imp.usePlan = !imp.usePlan; render(); }, sendfile: () => { go('mail', { text: 'Attach your file to the email before you send it.' }); mail('Iron Gauntlet: a file it could not read', 'Please attach the file here. Which app is it from?\n\n' + about('Bring in my history')); },
   carry: () => { if (imp.usePlan && imp.plan) { if (imp.copy) applyCopy(); else { const { next: n, ...p } = imp.plan; S.plan = p; S.pos = n; S.setup.days = clamp(p.days.length, 2, 5); S.setup.done = true; if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); } } save(); imp = null; if (S.setup.done) home(); else root('first', { s: 'setup', p: { q: 0 } }); },
   savecopy: v => { const at = Date.now(), keep = S.savedAt; S.savedAt = at; const text = backupText(); S.savedAt = keep; S.askAt = at; save('state'); giveFile(`iron-gauntlet-copy-${isoDay(at)}.txt`, 'text/plain', text).then(ok => { if (ok) { S.savedAt = at; save('state'); } if (v === 'home') home(); else render(); if (ok) note(ANDROID ? 'Saved. There is a copy in Downloads too.' : IOS ? 'Saved.' : 'Saved to your Downloads.'); }); },
