@@ -34,15 +34,17 @@ const Maker = (() => {
     F1: ['Whole body 1', 'Day 1', 'squat hpress hpull legcurl abs triceps latraise calf biceps glute'],
     F2: ['Whole body 2', 'Day 2', 'hinge vpress vpull quad2 calf biceps incline triceps abs reardelt calf abs'],
     F3: ['Whole body 3', 'Day 3', 'lunge incline hpull glute abs biceps latraise triceps calf legcurl'],
-    U1: ['Upper body 1', 'Upper 1', 'hpress hpull vpress vpull biceps triceps latraise reardelt fly abs calf'],
-    U2: ['Upper body 2', 'Upper 2', 'vpull incline hpull vpress triceps biceps reardelt fly latraise abs calf'],
-    L1: ['Lower body 1', 'Lower 1', 'squat hinge calf abs legext legcurl lunge glute abs'],
+    U1: ['Upper body 1', 'Upper 1', 'hpress hpull vpress vpull biceps triceps fly latraise reardelt abs calf'],
+    U2: ['Upper body 2', 'Upper 2', 'vpull incline hpull latraise triceps biceps fly reardelt vpress abs calf'],
+    L1: ['Lower body 1', 'Lower 1', 'squat hinge calf abs legcurl legext glute lunge abs'],
     L2: ['Lower body 2', 'Lower 2', 'quad2 glute legcurl calf abs lunge legext hinge abs'],
     PS: ['Chest and shoulders', 'Chest', 'hpress vpress incline triceps latraise fly triceps abs reardelt calf abs'],
-    PL: ['Back and biceps', 'Back', 'vpull hpull biceps reardelt hpull biceps shrug abs vpull abs abs'],
+    PL: ['Back and biceps', 'Back', 'vpull hpull biceps reardelt hpull biceps shrug vpull hpull abs abs'],
     LG: ['Legs', 'Legs', 'squat hinge calf abs quad2 legcurl glute legext lunge'],
-    P1: ['Push 1', 'Push 1', 'hpress squat vpress calf triceps legext latraise incline fly triceps abs calf'],
-    P2: ['Push 2', 'Push 2', 'incline quad2 vpress calf triceps latraise lunge fly hpress triceps abs calf'],
+    PP: ['Push', 'Push', 'hpress vpress incline triceps latraise fly abs triceps reardelt calf abs'],
+    PU: ['Pull', 'Pull', 'vpull hpull biceps reardelt hpull biceps abs shrug vpull abs'],
+    P1: ['Push 1', 'Push 1', 'hpress squat vpress calf triceps incline legext latraise fly triceps abs calf'],
+    P2: ['Push 2', 'Push 2', 'incline quad2 latraise calf triceps fly legext vpress hpress triceps abs calf'],
     Q1: ['Pull 1', 'Pull 1', 'vpull hinge hpull biceps abs legcurl reardelt glute shrug biceps abs glute hinge abs'],
     Q2: ['Pull 2', 'Pull 2', 'hpull glute vpull legcurl biceps abs reardelt hinge shrug biceps abs glute abs'],
     SA: ['Chest, back and shoulders', 'Upper', 'hpress hpull vpress vpull latraise fly reardelt incline shrug hpress abs'],
@@ -50,16 +52,24 @@ const Maker = (() => {
     CT: ['Chest and triceps', 'Chest', 'hpress incline triceps fly triceps hpress incline abs triceps calf abs'],
     CH: ['Chest', 'Chest', 'hpress incline fly hpress incline abs triceps fly calf abs triceps'],
     BK: ['Back', 'Back', 'vpull hpull vpull hpull shrug abs reardelt biceps vpull hpull abs biceps abs'],
-    SH: ['Shoulders and abs', 'Shoulders', 'vpress latraise reardelt abs vpress latraise abs reardelt shrug calf abs triceps'],
+    SH: ['Shoulders and abs', 'Shoulders', 'vpress latraise reardelt abs vpress latraise calf triceps abs reardelt shrug'],
     AR: ['Arms and abs', 'Arms', 'biceps triceps abs biceps triceps abs biceps triceps calf abs calf']
   };
   /* The kind of plan the person asked for, for 2 to 5 days. Where the days do not divide evenly the kinds take turns. Days that come round again pick other exercises where they can. */
   const KIND = {
     full: { 2: 'F1 F2', 3: 'F1 F2 F3', 4: 'F1 F2 F3 F1', 5: 'F1 F2 F3 F1 F2' },
     upper: { 2: 'U1 L1', 3: 'U1 L1 U2', 4: 'U1 L1 U2 L2', 5: 'U1 L1 U2 L2 U1' },
-    push: { 2: 'P1 Q1', 3: 'P1 Q1 P2', 4: 'P1 Q1 P2 Q2', 5: 'P1 Q1 P2 Q2 P1' },
-    split: { 2: 'SA SB', 3: 'PS LG PL', 4: 'CT LG PL SH', 5: 'CH BK LG SH AR' }
+    push: { 2: 'P1 Q1', 3: 'PP LG PU', 4: 'P1 Q1 P2 Q2', 5: 'P1 Q1 P2 Q2 P1' },
+    split: { 2: 'SA SB', 3: 'PS LG PL', 4: 'CT LG PL SH', 5: 'CH BK SH LG AR' }
   };
+  /* What a slot works: the main muscle first, then the ones that help (they count for half). Rear shoulders are kept apart from the rest of the shoulder: pulling tires them, pressing does not. */
+  const WORK = { squat: 'Quads Glutes', quad2: 'Quads Glutes', lunge: 'Quads Glutes', legext: 'Quads', hinge: 'Hamstrings Glutes', legcurl: 'Hamstrings', glute: 'Glutes Hamstrings', calf: 'Calves', hpress: 'Chest Triceps Shoulders', incline: 'Chest Triceps Shoulders', fly: 'Chest', vpress: 'Shoulders Triceps', latraise: 'Shoulders', reardelt: 'Rear', vpull: 'Back Biceps', hpull: 'Back Biceps Rear', shrug: 'Traps', biceps: 'Biceps', triceps: 'Triceps', abs: 'Abs' };
+  const work = x => { const s = slotOf(x); return s && WORK[s] ? WORK[s].split(' ') : [x.mu]; };
+  /* Which muscles are still tired the day after these hard sets. sets: [[muscles, number of sets]]. Tired: 2 or more sets of its own, or 3 or more with helping counted as half. */
+  function tired(sets) {
+    const own = {}, all = {}; for (const [l, n] of sets) l.forEach((m, i) => { if (!i) own[m] = (own[m] || 0) + n; all[m] = (all[m] || 0) + (i ? n / 2 : n); });
+    return new Set(Object.keys(all).filter(m => own[m] >= 2 || all[m] >= 3));
+  }
   const COUNT = { new: { 45: 6, 60: 8, 75: 9 }, while: { 45: 7, 60: 8, 75: 9 }, years: { 45: 7, 60: 8, 75: 9 } };
   const BENCH = /bench|incline|decline|seated|preacher|hip thrust|chest.supported|skull/i, FREE = ['Barbell', 'EZ bar', 'Dumbbells', 'Kettlebells'];
   /* which slot an exercise from the person's own history belongs to */
@@ -107,18 +117,22 @@ const Maker = (() => {
     const thin = !pulls || !OPT.hpress.good.length;      // little to work with: whole-body days spread it best
     const week = o.kind ? KIND[o.kind][o.days].split(' ') : { 2: ['F1', 'F2'], 3: o.exp === 'years' && parts ? ['PS', 'LG', 'PL'] : ['F1', 'F2', 'F3'], 4: thin ? ['F1', 'F2', 'F3', 'F1'] : ['U1', 'L1', 'U2', 'L2'], 5: thin ? ['F1', 'F2', 'F3', 'F1', 'F2'] : skilled ? ['PS', 'PL', 'LG', 'U1', 'L2'] : ['U1', 'L1', 'F3', 'U2', 'L2'] }[o.days];
     const goal = o.len * 60 * (o.exp === 'new' ? .9 : 1), most = COUNT[o.exp][o.len], few = { 45: 6, 60: 6, 75: 7 }[o.len];
+    let before = new Set();      // the muscles the day before has tired
     return week.map((d, i) => {
-      let [name, short, slots] = DAY[d], day; slots = slots.split(' '); if (o.kind) { const c = d[0]; if (/^[FULPQ]\d$/.test(d)) { const k = week.slice(0, i + 1).filter(q => /\d/.test(q) && q[0] === c).length; name = `${{ F: 'Whole body', U: 'Upper body', L: 'Lower body', P: 'Push', Q: 'Pull' }[c]} ${k}`; short = `${{ F: 'Day', U: 'Upper', L: 'Lower', P: 'Push', Q: 'Pull' }[c]} ${k}`; } } else if (thin) [name, short] = [`Whole body ${i + 1}`, `Day ${i + 1}`]; else if (o.days === 5) { if (d === 'F3') [name, short] = ['Whole body', 'Whole']; else if (skilled && d === 'U1') [name, short] = ['Upper body', 'Upper']; else if (skilled && d === 'L2') [name, short] = ['Lower body', 'Lower']; }
+      let [name, short, slots] = DAY[d], day; slots = slots.split(' '); const weary = s => o.kind && o.kind !== 'full' && o.days > 2 && before.has(WORK[s].split(' ')[0]); let spare; if (o.kind) { const c = d[0]; if (/^[FULPQ]\d$/.test(d)) { const k = week.slice(0, i + 1).filter(q => /\d/.test(q) && q[0] === c).length; name = `${{ F: 'Whole body', U: 'Upper body', L: 'Lower body', P: 'Push', Q: 'Pull' }[c]} ${k}`; short = `${{ F: 'Day', U: 'Upper', L: 'Lower', P: 'Push', Q: 'Pull' }[c]} ${k}`; } } else if (thin) [name, short] = [`Whole body ${i + 1}`, `Day ${i + 1}`]; else if (o.days === 5) { if (d === 'F3') [name, short] = ['Whole body', 'Whole']; else if (skilled && d === 'U1') [name, short] = ['Upper body', 'Upper']; else if (skilled && d === 'L2') [name, short] = ['Lower body', 'Lower']; }
       const time = () => day.reduce((a, e) => a + o.secs({ x: e.x.id, min: e.min, max: e.max }), o.base), was = { ...used };
       for (const min of [3, 2]) {      // three sets each; two only when that would leave too few exercises
-        let cut = false; day = []; for (const k in used) delete used[k]; Object.assign(used, was);
-        for (const s of slots) { if (day.length >= most) break; const q = pick(s, day); if (!q) continue; day.push({ ...q, min, max: min }); if (time() > goal * 1.03) { day.pop(); cut = true; if (day.length >= few) break; continue; } used[q.x.id] = (used[q.x.id] || 0) + 1; }
-        if (!cut || day.length >= Math.min(few, slots.length)) break;
+        let cut = false; day = []; spare = []; for (const k in used) delete used[k]; Object.assign(used, was);
+        for (const s of slots) { if (day.length >= most) break; if (weary(s)) { spare.push(s); continue; } const q = pick(s, day); if (!q) continue; if (weary(q.s)) { spare.push(s); continue; } day.push({ ...q, min, max: min }); if (time() > goal * 1.03) { day.pop(); cut = true; if (day.length >= few) break; continue; } used[q.x.id] = (used[q.x.id] || 0) + 1; }
+        if (!cut || day.length >= Math.min(few, slots.length - spare.length)) break;
       }
+      for (const s of spare) { if (day.length >= (pulls ? 5 : few)) break; const q = pick(s, day); if (!q) continue; day.push({ ...q, min: 2, max: 2, low: weary(q.s) }); if (time() > goal * 1.03) { day.pop(); continue; } used[q.x.id] = (used[q.x.id] || 0) + 1; }      // still tired from the day before: only when little else is left to do
       day.sort((a, b) => rank(a.s) - rank(b.s));
-      fit(day, e => rank(e.s), time, goal * 1.03, o.exp !== 'new' && o.len > 45);
+      fit(day, e => rank(e.s), time, goal * 1.03, o.exp !== 'new' && o.len > 45); for (const e of day) if (e.low) e.min = e.max = 2;
+      if (/ and abs$/.test(name) && !day.some(e => e.s === 'abs')) name = name.slice(0, -8);
+      before = tired(day.map(e => [work(e.x), e.max]));
       return { name, short, ex: day.map(e => ({ x: e.x.id, min: e.min, max: e.max, ...(e.x.n === 'Plank' && o.exp === 'new' ? { lo: 20, hi: 45 } : {}) })), s: day.map(e => e.s) };
     });
   }
-  return { make, fit, KIND, slotOf, rank, POOL };
+  return { make, fit, KIND, slotOf, rank, POOL, work, tired };
 })();

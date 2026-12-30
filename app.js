@@ -1,6 +1,6 @@
 'use strict';
 /* Iron Gauntlet. Screens and taps. The rules are in rules.js, plan making in plan.js, saving in store.js, exercises, plans and help in data.js, the feedback address in config.js. */
-const APP = '1.11.1', FEEDBACK = CONFIG.feedback, TESTING = true, DAY = 864e5, $ = s => document.querySelector(s);
+const APP = '1.12.0', FEEDBACK = CONFIG.feedback, TESTING = true, DAY = 864e5, $ = s => document.querySelector(s);
 const ua = navigator.userAgent, IOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), ANDROID = /Android/.test(ua);
 const INSTALLED = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -9,6 +9,7 @@ const r2 = Rules.r2, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), plural = 
 
 /* ---------- patch notes: shown under You, What's new, and kept in step with app-tests/patch-notes.md ---------- */
 const NEWS = [
+  ["1.12.0", "30 December 2026", ["Plans are built better. No muscle gets a full session while the day before still has it tired, and chest, back, shoulders and legs now get a more even share.", "Push / pull with 3 days is now Push, Legs, Pull. Plans you already have stay exactly as they are. Make a new one to get the changes.", "Light days. If a muscle worked hard yesterday or earlier today, its exercises go lighter, with 2 sets, and your targets wait. So training your whole body every day now goes hard, light, hard by itself. Want to go hard anyway? Tap it under the numbers. You can switch light days off under You, Settings.", "Machine taken? Tap Swap, skip, how to, then Swap exercise. Do it later moves on and brings you back to it. The first swaps on the list now use something else.", "You can start or stop an easy week in the middle of a workout, under Swap, skip, how to.", "Fixed: a new exercise you first did in an easy week was forgotten afterwards."]],
   ["1.11.1", "29 December 2026", ["Reporting a bug or idea now opens an email that is already addressed."]],
   ["1.11.0", "29 December 2026", ["The whole workout is now one screen. Every exercise is a round picture along the top. Tap one, or swipe sideways, to go to it.", "Your sets sit side by side, with last time underneath. Tap any set to change it, even one you finished.", "Big minus and plus buttons change the weight and reps. Each tap goes to the next weight that exercise really has. You can still tap the number and type.", "The numbers now start on our suggestion, with a short reason underneath. Lift, then tap Done.", "Rest is a bar at the bottom of the same screen. After the last set you go straight to the next exercise.", "The phone's Back button now goes back one step at a time. It no longer throws you out of the app.", "Plans show one day at a time, with pictures. Swipe to see the next day. Use a plan now, or save it for later.", "A gladiator shows which muscles each day works. Bright is the main work, dim is what helps.", "Adding an exercise shows the full list, with filters for equipment and muscle.", "The questions after a workout have a Not now button, and one new question."]],
   ["1.10.0", "29 December 2026", ["Every exercise in a plan now has one number of sets, usually 3. Shorter workouts use 2 on some, longer ones 4. Plans you already have are updated too.", "Done takes you straight to the next set, with the rest clock on the same screen. Every set is listed, done and to come, and you move on when they are all done.", "You now get a suggestion after up to four weeks away. Before, it just repeated your last numbers.", "Change the number of sets as you go. Tap the set count under the exercise name. It is for this workout only, and sets you logged always stay.", "Your target reps now show under the exercise name. Tap to pick a range or a single number. We remember it for that exercise, and suggestions follow it at once.", "Finish a workout with a new trophy and you get a proper reveal. Tap anywhere to move on."]],
@@ -179,22 +180,35 @@ function liftFor(key, rg, ss) {
   const L = new Rules.Lift(rg.lo, rg.hi, w, usesBw(x) ? bwNow(u) || 0 : 0); L.aimed = !!S.aim[x.id]; return L;
 }
 function sinceMuscle(mu, before) { let t = 0; for (const w of W) if (!w.del && w.t0 < before && w.t0 > t && w.ex.some(e => X(e.x).mu === mu && real(e).length)) t = w.t0; return t; }
-function suggest(key, rg, now = Date.now()) {                  // the suggestion for the first set
+function suggest(key, rg, now = Date.now(), easy = S.easy > now) {                  // the suggestion for the first set
   const x = X(keyParts(key).x), u = unitOf(key), ss = sessions(key, now), L = liftFor(key, rg, ss), last = ss[ss.length - 1], reps = isReps(x, u);
   if (!last) return { t: { k: 'first' }, last: null, ss, L };
   const lm = Math.max(sinceMuscle(x.mu, now), last.t), use = ss.map(s => ({ ...s }));
   if (!reps && (u === 'kg' || last.w % 1) && !L.w.some(v => Math.abs(v - last.w) < .01)) {        // after switching units an old weight may not exist: use the nearest one
     const near = L.w.reduce((a, b) => Math.abs(b - last.w) < Math.abs(a - last.w) ? b : a); if (Math.abs(near - last.w) < stepOf(x, u) / 2) for (const s of use) { if (s.tw === last.w) s.tw = near; if (s.w === last.w) s.w = near; }
   }
-  const t = Rules.decide(use, { L, reps, hold: x.k === 's', minutes: x.k === 'm', days: dayNo(now) - dayNo(lm), exDays: dayNo(now) - dayNo(last.t), easy: S.easy > now });
+  const t = Rules.decide(use, { L, reps, hold: x.k === 's', minutes: x.k === 'm', days: dayNo(now) - dayNo(lm), exDays: dayNo(now) - dayNo(last.t), easy });
   return { t, last, ss, L };
 }
 const dropFactor = ss => { const d = ss.filter(s => s.drop).map(s => s.drop); return d.length >= 3 ? clamp(d.reduce((a, b) => a + b, 0) / d.length, .85, 1) : .95; };
+/* Light days: a muscle that worked hard yesterday or earlier today is not worked hard again (2 lighter sets, and the targets wait, as in an easy week). Hard sets are read from the log,
+   so it follows what was really done, not the plan. Light and easy sets tire nobody, so training everything every day goes hard, light, hard by itself. */
+const lightOn = () => S.set.light !== false;
+function tiredToday(w) {
+  const d = dayNo(w.t0), l = W.filter(q => !q.del && q.id !== w.id && q.t0 < w.t0 && q.t0 > w.t0 - 3 * DAY && d - dayNo(q.t0) < 2), of = a => a.flatMap(q => q.ex.filter(e => !e.easy && !e.light && !['Stretching', 'Cardio and conditioning', ''].includes(X(e.x).mu)).map(e => [Maker.work(X(e.x)), real(e).length]));
+  return { all: Maker.tired(of(l)), now: Maker.tired(of(l.filter(q => dayNo(q.t0) === d))) };
+}
+/* sets how an exercise with no sets yet will be done. easy: lighter, and left out of what we learn from. light: 1 for a light day, 2 for a first try in an easy week (kept, so it is remembered) */
+function mark(e) {
+  const x = X(e.x), wk = S.easy > Date.now(), m = Maker.work(x)[0], t = !wk && lightOn() && !A.hard && x.k !== 'm' && x.mu !== 'Stretching' ? tiredToday(A.w) : null, on = !!t && t.all.has(m), known = sessions(mkey(e.x, A.w.g, e.m), A.w.t0).length > 0;
+  e.easy = ((wk || on) && known) || undefined; e.light = on ? 1 : wk && !known ? 2 : undefined; e.tired = on ? [m, t.now.has(m) ? 'earlier today' : 'yesterday'] : undefined;
+}
+const tiredTxt = e => `Your ${{ Rear: 'rear shoulders', Traps: 'upper back' }[e.tired[0]] || e.tired[0].toLowerCase()} worked hard ${e.tired[1]}`;
 function prep(e) {                                              // fills in both circles for the next set
   const x = X(e.x), done = real(e), key = mkey(e.x, A.w.g, e.m); e.u = done.length ? e.u : unitOf(key);
-  const rg = range(e.x, e), q = suggest(key, rg, A.w.t0); if (!done.length || e.bw == null) e.bw = bodyIn(x) ? bwNow(e.u) : null;
+  if (!done.length) mark(e); const rg = range(e.x, e), q = suggest(key, rg, A.w.t0, !!e.easy); if (!done.length || e.bw == null) e.bw = bodyIn(x) ? bwNow(e.u) : null;
   if (!done.length) {
-    e.easy = S.easy > Date.now() || undefined; e.tg = q.t;
+    e.tg = q.t;
     e.cur = q.t.k === 'first' || q.t.k === 'fresh' ? { sel: 'new', first: true, w: null, r: x.k === 's' || x.k === 'm' ? rg.lo : q.L.mid } : { sel: 'nu', old: { w: q.last.w, r: q.last.r }, nu: { w: q.t.w, r: q.t.r }, w: q.t.w, r: q.t.r };
     return preset(e);
   }
@@ -244,8 +258,9 @@ const SHORT = {
   easy: () => 'Easy week: one light set.', repsonly: () => 'Over 20 reps we only suggest reps.'
 };
 function reason(e) {
-  const x = X(e.x), c = e.cur, n = c.nu, u = e.u, some = real(e).length; if (c.first) return e.tg && e.tg.k === 'fresh' ? `A long break, so start light. Before: ${did(x, e.tg.old, u)}.` : firstLine(x, c);
+  const x = X(e.x), c = e.cur, n = c.nu, u = e.u, some = real(e).length, hard = lnk('gohard', 'Go hard anyway'); if (c.first && e.light === 1 && !some) return `${esc(tiredTxt(e))}, so pick a light weight for about ${c.r} ${unitWord(x)}. ${hard}`; if (c.first) return e.tg && e.tg.k === 'fresh' ? `A long break, so start light. Before: ${did(x, e.tg.old, u)}.` : firstLine(x, c);
   if (r2(c.w || 0) !== r2(n.w || 0) || c.r !== n.r) return `<button class="lnk sug" data-a="usesug">We suggest ${esc(st(x, n.w, n.r, u))}. <b>Use it</b></button>`;
+  if (e.light === 1 && !some) return `${esc(tiredTxt(e))}, so this one is light. ${hard}`;
   const k = some ? n.k : e.tg.k, d = did(x, c.old, u), more = (n.w || 0) - (c.old.w || 0), reps = n.r - c.old.r;
   if (k === 'harder') return canAdd(x) ? 'Target reached. Ready to add some weight?' : 'Target reached. Ready for a harder one? Try a swap.';
   if (SHORT[k]) return esc(SHORT[k](d));
@@ -254,7 +269,7 @@ function reason(e) {
   return more < 0 ? esc(`A little lighter: last time was ${d}.`) : reps > 0 ? `${reps === 1 ? `One more ${x.k === 's' ? 'second' : 'rep'}` : `${reps} more ${x.k === 's' ? 'seconds' : 'reps'}`} than last time.` : 'Same as last time.';
 }
 function why(e) {
-  const x = X(e.x), c = e.cur;
+  const x = X(e.x), c = e.cur; if (e.light === 1 && !real(e).length) return ['A light day', `${tiredTxt(e)}. Muscles grow while they rest, so keep this one easy.${c.first ? '' : ` Try ${st(x, c.nu.w, c.nu.r, e.u)}. Your target waits for a fresher day.`}`];
   if (c.first) return e.tg && e.tg.k === 'fresh' ? ['Fresh start', `Begin light. Your old numbers are still here: ${st(x, e.tg.old.w, e.tg.old.r, e.u)}.`] : ['Find your start', firstLine(x, c)];
   return (MSG[real(e).length ? c.nu.k : e.tg.k] || MSG.one)(x, st(x, c.old.w, c.old.r, e.u), { ...c.nu, t: st(x, c.nu.w, c.nu.r, e.u) }, { ...range(e.x, e), aimed: !!S.aim[e.x] });
 }
@@ -263,7 +278,7 @@ const firstLine = (x, c) => x.k === 'w' ? `Pick a weight you think you can lift 
 /* ---------- the workout ---------- */
 const newEntry = (id, pe = {}) => ({ x: id, m: curM(id), min: clamp(pe.max || 3, 2, 10), max: clamp(pe.max || 3, 2, 10), lo: pe.lo, hi: pe.hi, rest: pe.rest, ss: pe.ss || undefined, u: null, sets: [] });
 /* sets wanted. n: he picked the number for this workout. A superset is done in turns, so its exercises share it */
-const need = e => e.n || (e.easy ? 1 : e.tg && /^away(8|26)/.test(e.tg.k) ? 2 : e.max), more = e => !e.sk && real(e).length < need(e);      // an easy week is one set; the first day after a long break is two
+const need = e => e.n || (e.light === 1 ? Math.min(2, e.max) : e.easy || e.light ? 1 : e.tg && /^away(8|26)/.test(e.tg.k) ? 2 : e.max), more = e => !e.sk && real(e).length < need(e);      // an easy week is one set; a light day is two; the first day after a long break is two
 const ROMAN = n => 'I II III IV V VI VII VIII IX X XI XII XIII XIV XV'.split(' ')[n - 1] || String(n);
 const linked = i => { const l = A.w.ex; let a = i, b = i; while (a > 0 && l[a - 1].ss) a--; while (l[b].ss && l[b + 1]) b++; return l.slice(a, b + 1).filter(e => !e.sk || e === l[i]); };
 const fewest = () => Math.max(1, ...linked(A.i).map(e => real(e).length));
@@ -280,7 +295,7 @@ function jump(i) { if (i === A.i || !A.w.ex[i]) return render(); const f = A.i; 
 function nextIndex() { const n = A.w.ex.length; for (let k = 1; k < n; k++) { const j = (A.i + k) % n; if (more(A.w.ex[j])) return j; } return -1; }      // the next one with sets still to do
 function startWork(d, i) {
   const now = Date.now(); A = { w: { id: uid(), t0: now, name: d ? d.name : '', g: S.gym, ex: d ? d.ex.map(e => newEntry(e.x, e)) : [] }, i: 0, free: !d, asked: 0, off: [], left: false };
-  if (d) { A.w.day = i; A.w.pid = S.plan.id; } save('now'); keepAwake();
+  if (d) { A.w.day = i; A.w.pid = S.plan.id; } A.w.ex.forEach(mark); save('now'); keepAwake();
 }
 function openEx(i, keep, bk) { A.i = i; A.view = 'ex'; A.left = false; if (bk === undefined || bk === i) delete A.bk; else A.bk = bk; const e = curE(); if (!keep || !e.cur) prep(e); save('now'); root('today', 'ex'); }
 function leave() { A.left = true; if (!A.w.ex.some(e => e.sets.length)) A = null; save('now'); freeAwake(); home(); }
@@ -299,6 +314,7 @@ function done(sure) {
   if (!c.first) { s.tw = c.nu.w; s.tr = c.nu.r; }
   if (late(x) && !e.sets.length) e.cnt = 1;
   const first = !real(e).length; e.sets.push(s); A.last = s.t; A.n = (A.n || 0) + 1; e.sk = undefined; A.un = A.i; A.ask = undefined; if (A.rest) A.rest.live = false;
+  if (first && e.light === 1 && e.easy && c.old && s.w !== null && (s.w > (c.old.w || 0) || (s.w === (c.old.w || 0) && s.r >= c.old.r))) e.easy = e.light = e.tired = undefined;      // he went as hard as last time after all: it counts like any other day
   if (first && isOdd(A.w, e)) e.odd = 'ask';
   const mate = e.ss && A.w.ex[A.i + 1];
   if (mate && more(mate) && real(mate).length < real(e).length) { prep(e); return openEx(A.i + 1, true); }
@@ -329,7 +345,7 @@ function next() { const j = nextIndex(); if (j >= 0) return openEx(j, true); if 
 function finish() {
   freeAwake(); const w = A.w, off = A.off, free = A.free; w.ex = w.ex.filter(e => e.sets.length);
   if (!w.ex.length) { A = null; save('now'); home(); return note('Nothing was logged, so nothing was saved.'); }
-  const before = trophies().got.length; w.t1 = Date.now(); for (const e of w.ex) for (const k of ['cur', 'ask', 'min', 'max', 'n', 'rest', 'sk', 'lo', 'hi', 'ss', 'pre']) delete e[k]; if (free || !w.name) w.name = nameOf(w);
+  const before = trophies().got.length; w.t1 = Date.now(); for (const e of w.ex) for (const k of ['cur', 'ask', 'min', 'max', 'n', 'rest', 'sk', 'lo', 'hi', 'ss', 'pre', 'tired']) delete e[k]; if (free || !w.name) w.name = nameOf(w);
   W.push(w); A = null; if (w.day !== undefined && S.plan && S.plan.id === w.pid) S.pos = (w.day + 1) % S.plan.days.length; S.firstAt = S.firstAt || w.t0; save();
   const got = trophies().got.slice(before), n = w.ex.reduce((a, e) => a + e.sets.length, 0), len = (w.t1 - w.t0) / 1000;
   fin = { id: w.id, got: ORDER.flatMap(k => got.filter(g => g.name === k).slice(-1)), odd: len < 45 * n || len > 3 * 3600, off }; fin.flash = fin.got.length > 0; fin.at = Date.now(); root('finished');
@@ -436,9 +452,15 @@ const kit = () => S.setup.equip || (S.setup.place === 'Home' ? ['Dumbbells and b
 function canUse(x, have = kit()) { const ok = e => KIT.some(k => have.includes(k[0]) && k[1].includes(e)); if (x.eq === 'Bodyweight') return !/pull-?up|chin-?up|hang|muscle-?up|toes.to.bar|lever|flag/i.test(x.n) || ok('*bar'); return x.eq === 'Misc' || ok(x.eq); }
 const INPLAN = new Set(PLANS.flatMap(p => p.days.flatMap(d => d.ex.map(e => e.x))));
 function usedCount() { const c = {}; for (const w of alive()) for (const e of w.ex) c[e.x] = (c[e.x] || 0) + 1; return c; }
-function similar(id) {
+function similar(id, n = 8) {
   const x = X(id), subs = new Set(x.sub.split(', ')), c = usedCount(), here = new Set(A ? A.w.ex.map(e => e.x) : []), have = kit();
-  return [...LIST, ...S.custom].filter(y => y.id !== id && y.mu === x.mu && !here.has(y.id) && canUse(y, have)).map(y => { const s = y.sub.split(', '), hit = s.filter(q => subs.has(q)).length; return { y, a: hit / Math.max(subs.size, s.length), b: (y.k === x.k || (x.k === 'b' && y.k === 'a') ? 2 : 0) + (y.hi === x.hi ? 1 : 0) + (INPLAN.has(y.id) ? 2 : 0) + (c[y.id] ? 1 : 0) - y.n.length / 40 }; }).sort((p, q) => q.a - p.a || q.b - p.b).slice(0, 8).map(q => q.y);
+  return [...LIST, ...S.custom].filter(y => y.id !== id && y.mu === x.mu && !here.has(y.id) && canUse(y, have)).map(y => { const s = y.sub.split(', '), hit = s.filter(q => subs.has(q)).length; return { y, a: hit / Math.max(subs.size, s.length), b: (y.k === x.k || (x.k === 'b' && y.k === 'a') ? 2 : 0) + (y.hi === x.hi ? 1 : 0) + (INPLAN.has(y.id) ? 2 : 0) + (c[y.id] ? 1 : 0) - y.n.length / 40 }; }).sort((p, q) => q.a - p.a || q.b - p.b).slice(0, n).map(q => q.y);
+}
+/* the same machine, cable or rack would be busy too: up to five that use something else come first, the same kind of movement before the rest, at most two with the same equipment */
+const STATION = ['Machine', 'Cable', 'Smith machine', 'Barbell'];
+function swaps(id) {
+  const x = X(id), l = similar(id, 40); if (!STATION.includes(x.eq)) return l.slice(0, 8);
+  const busy = y => y.eq === x.eq && (['Smith machine', 'Cable'].includes(x.eq) || (x.eq === 'Machine' ? gearOf(y) === gearOf(x) : Maker.slotOf(y) === Maker.slotOf(x))), kin = y => Maker.slotOf(y) && Maker.slotOf(y) === Maker.slotOf(x) ? 0 : 1, top = l.filter((y, i) => i < 24 && !busy(y)).sort((a, b) => kin(a) - kin(b)).filter((y, i, a) => a.slice(0, i).filter(z => z.eq === y.eq).length < 2).slice(0, 5); return [...top, ...l.filter(y => !top.includes(y))].slice(0, 8);
 }
 const norm = s => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]+/g, ' ').replace(/ +/g, ' ').trim();
 const HAY = new Map(), hay = x => { let h = HAY.get(x.id); if (!h) HAY.set(x.id, h = [norm(x.n), norm(`${x.n} ${x.eq} ${x.mu}`)]); return h; };
@@ -526,7 +548,7 @@ function fitting(days) {
   if (days !== 3) for (const o of out) if (o.p.at === 'home') o.x = 'This one has 3 workouts. Do them in order, whenever you train.';
   return out;
 }
-const KINDS = [['full', 'Full body', 'Everything, every workout. Good for 2 or 3 days.'], ['upper', 'Upper / lower', 'Upper body one day, legs the next. Good for 4 days.'], ['push', 'Push / pull', 'Pushing one day, pulling the next, with legs in both.'], ['split', 'Body part split', 'One or two areas a day, such as chest or legs.']];
+const KINDS = [['full', 'Full body', 'Everything, every workout. Two days in a row? The second goes lighter.'], ['upper', 'Upper / lower', 'Upper body one day, legs the next. Good for 4 days.'], ['push', 'Push / pull', '3 days: push, legs, pull. Other days: push, then pull, with legs in both.'], ['split', 'Body part split', 'One or two areas a day, such as chest or legs.']];
 const EXP = [['new', 'New', 'Less than 6 months'], ['while', 'A while', '6 months to 2 years'], ['years', 'Years', 'More than 2 years']], LEN = [[45, '45 minutes'], [60, '1 hour'], [75, '1 hour 15']];
 function lately() { const l = alive(), end = l.reduce((a, w) => Math.max(a, w.t0), 0) - 365 * DAY, c = {}; for (const w of l) if (w.t0 >= end) for (const e of w.ex) if (real(e).length) c[e.x] = (c[e.x] || 0) + 1; for (const k in c) if (c[k] < 3) delete c[k]; return c; }      // done 3 or more times in the last year of training
 const makeDays = (days, exp, len, kind) => { const have = kit(); return Maker.make({ days, exp, len, kind, have, list: [...LIST, ...S.custom], can: x => canUse(x, have), fam: lately(), secs: secsOf, base: BASE }); };
@@ -610,14 +632,14 @@ ${tiles(e, x)}${doing ? `${dials(e, x)}<p class="rs" id="why">${under(e, x)}</p>
 <div class="foot"><div id="ask">${e.ask && !open ? askLine(e.ask, lnk('askyes', 'Yes'), lnk('askfix', 'Fix it')) : ''}</div>${bar ? `<div class="bar"><span id="resth">Rest</span><b id="clock"></b><span><button class="lnk" data-a="plus30" aria-label="Add 30 seconds">+30s</button><button class="lnk" data-a="skiprest" aria-label="Skip rest">Skip</button></span><i id="drain"></i></div>` : ''}${main}</div></div>`;
   },
   finishq: () => { const l = A.w.ex.filter(more).length, some = A.w.ex.some(e => e.sets.length); return small(some ? 'Finish now?' : 'Nothing logged yet', para(some ? `${plural(l, 'exercise')} still ${l === 1 ? 'has' : 'have'} sets to do. Leaving them out never counts against you.` : 'If you stop now, there is nothing to save.') + btn('finish', some ? 'Finish workout' : 'Stop this workout') + quiet(lnk('shut', 'Keep going')), { noback: true }); },
-  setcount: () => { const e = curE(), lo = fewest(), hi = Math.min(10, Math.max(6, lo + 1)), g = linked(A.i); return small('How many sets?', para(`${g.map(q => X(q.x).n).join(' and ')}. For this workout only. Your plan stays the same.`) + `<div class="nums">${Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).map(n => `<button data-a="setn" data-v="${n}" class="${n === (e.n || (e.min === e.max ? e.min : 0)) ? 'on' : ''}" aria-pressed="${n === (e.n || (e.min === e.max ? e.min : 0))}" aria-label="${plural(n, 'set')}">${n}</button>`).join('')}</div>` + (real(e).length ? para(`You have logged ${plural(real(e).length, 'set')}. Logged sets always stay.`) : '')); },
+  setcount: () => { const e = curE(), lo = fewest(), hi = Math.min(10, Math.max(6, lo + 1)), g = linked(A.i); return small('How many sets?', para(`${g.map(q => X(q.x).n).join(' and ')}. For this workout only. Your plan stays the same.`) + `<div class="nums">${Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).map(n => `<button data-a="setn" data-v="${n}" class="${n === need(e) ? 'on' : ''}" aria-pressed="${n === need(e)}" aria-label="${plural(n, 'set')}">${n}</button>`).join('')}</div>` + (real(e).length ? para(`You have logged ${plural(real(e).length, 'set')}. Logged sets always stay.`) : '')); },
   aim: p => { const x = X(curE().x), u = x.k === 's' ? 'seconds' : 'reps', all = x.k === 's' ? [5, 10, 15, 20, 30, 45, 60, 90, 120, 180] : Array.from({ length: 20 }, (_, i) => i + 1), l = [...new Set([...all, p.lo, p.hi])].sort((a, b) => a - b), s = (k, t) => setrow(t, `<select data-g="${k}" aria-label="${t}, ${u}">${l.map(v => `<option value="${v}" ${v === p[k] ? 'selected' : ''}>${v}</option>`).join('')}</select>`); return small(x.k === 's' ? 'Seconds to aim for' : 'Reps to aim for', para(`${x.n}. We remember this for every workout, and your suggestions follow it.`) + s('lo', 'From') + s('hi', 'To') + para('Want one number? Pick it in both.') + GROW + btn('aimsave', `Aim for ${loHi(p)} ${p.hi === 1 ? 'rep' : u}`, 'steel')); },
   drop: () => { const e = A.w.ex[Math.max(0, dropAt())], d = A.drop || (A.drop = dropStart(e)); return small('Drop set', para(`${X(e.x).n}. Straight after your set, no rest. It does not change your suggestions.`) + setrow('Weight', `<input class="fld" id="dw" data-d="w" inputmode="decimal" value="${d.w ? nf(d.w) : ''}" aria-label="Weight in ${e.u}">`, e.u) + setrow('Reps', `<input class="fld" id="dr" data-d="r" inputmode="numeric" value="${d.r ?? ''}" placeholder="Tap to add" aria-label="Reps">`) + GROW + btn('dropdone', 'Done')); },
-  more: () => { const e = curE(), d = dropAt(); return small(X(e.x).n, row('go', 'Swap exercise', { v: 'swap' }) + row('skip', real(e).length ? 'Skip the rest of it' : 'Skip', { go: false }) + row('how', 'How to do it', { v: e.x }) + (more(e) || e.sk ? row('go', 'Why this weight?', { v: 'why' }) : '') + (S.set.warm ? row('go', 'Warm-up', { v: 'warm' }) : '') + (d >= 0 ? row('go', 'Drop set', { v: 'drop', sub: d === A.i ? '' : `After your last set, ${X(A.w.ex[d].x).n}` }) : '') + row('report', 'Report a bug or idea')); },
+  more: () => { const e = curE(), d = dropAt(); return small(X(e.x).n, row('go', 'Swap exercise', { v: 'swap', sub: STATION.includes(X(e.x).eq) ? 'Machine taken? Start here.' : '' }) + row('skip', real(e).length ? 'Skip the rest of it' : 'Skip', { go: false }) + row('how', 'How to do it', { v: e.x }) + (more(e) || e.sk ? row('go', 'Why this weight?', { v: 'why' }) : '') + (S.set.warm ? row('go', 'Warm-up', { v: 'warm' }) : '') + (d >= 0 ? row('go', 'Drop set', { v: 'drop', sub: d === A.i ? '' : `After your last set, ${X(A.w.ex[d].x).n}` }) : '') + row('easy', 'Easy week', { go: false, pressed: S.easy > Date.now(), sub: S.easy > Date.now() ? `Until ${dateTxt(S.easy)}. Tap to stop.` : 'One light set of each, for 7 days' }) + row('report', 'Report a bug or idea')); },
   how: p => { const x = X(p.x), h = x.how ? x.how.split('|') : []; return small('How to do it', para(x.n) + bigPic(x) + (h.length > 1 ? `<div class="help"><ol>${h.map(s => `<li>${esc(s)}</li>`).join('')}</ol></div>` : para(h.length ? h[0] : 'We have no steps for this one yet. Ask at your gym if you are not sure.')) + (x.sub ? para(`Works: ${x.sub}.`) : '')); },
   why: () => { const [t, b] = why(curE()); return small(t, para(b) + para('It is an estimate. You always decide.')); },
   warm: () => { const l = warmups(curE()); return small('Warm-up', l.map(q => `<div class="row"><span>${esc(q[0])}</span><em>${q[1]}</em></div>`).join('') + para(l.note)); },
-  swap: () => { const l = similar(curE().x); return small('Swap for today', para('Similar exercises first. Your plan stays the same.') + l.map(y => row('pickx', y.n, { x: y.id, v: y.id, sub: y.eq })).join('') + (l.length ? '' : para('Nothing similar with the equipment you ticked.')) + quiet(lnk('swapall', 'Show all exercises'))); },
+  swap: () => { const l = swaps(curE().x), j = nextIndex(); return small('Swap for today', para('Similar exercises first. Your plan stays the same.') + (more(curE()) && j >= 0 ? row('dolater', 'Do it later', { go: false, sub: `Next up: ${X(A.w.ex[j].x).n}. We bring you back.` }) : '') + l.map(y => row('pickx', y.n, { x: y.id, v: y.id, sub: y.eq })).join('') + (l.length ? '' : para('Nothing similar with the equipment you ticked.')) + quiet(lnk('swapall', 'Show all exercises'))); },
   finished: () => {
     if (fin.flash) { const l = fin.got, big = l.length === 1; return `<div class="show" data-a="shown"><h2>${big ? 'New trophy' : `${l.length} new trophies`}</h2><div class="won3 ${big ? 'one' : ''}">${l.map((g, i) => `<div class="tro" style="--i:${i}"><div class="glow">${'<i></i>'.repeat(12)}<div class="shine">${medal(g.name, big ? 210 : l.length < 5 ? 124 : 88)}</div></div><b>${esc(TRONAME[g.name])}</b><span>${esc(big ? troLine(g) : troShort(g))}</span></div>`).join('')}</div><button class="lnk" data-a="shown">Tap anywhere to continue</button></div>`; }
     const w = W.find(q => q.id === fin.id), g = fin.got[0], gl = goal(), pend = w.ex.find(e => e.odd === 'ask'), up = betterThanLast(w);
@@ -667,7 +689,7 @@ ${tiles(e, x)}${doing ? `${dials(e, x)}<p class="rs" id="why">${under(e, x)}</p>
   you: () => { const l = a => a.map(r => row('go', r[0], { v: r[1] })).join(''); return `<div class="scr sm tabs"><h2>You</h2>${l([['Help', 'help'], ["What's new", 'news'], ['Past workouts', 'past'], ['Bring in my history', 'import'], ['Back up', 'backup'], ['Body weight', 'bw'], ['Gyms and machines', 'gyms'], ['Your setup', 'yoursetup'], ['Settings', 'settings']])}${row('report', 'Report a bug or idea')}${l([['Credits', 'credits'], ['Privacy', 'privacy'], ['Delete my data', 'delete']])}<p>You're an early tester. Everything is open.</p><p>Version ${APP}</p>${tabs('You')}</div>`; },
   settings: () => {
     const s = S.set, U = s.unit, so = v => { const a = U === 'kg' ? [.5, 1, 1.25, 2, 2.5, 5, 10, 20] : [1, 2, 2.5, 5, 10, 15, 20, 25]; return (a.includes(v) ? a : [...a, v].sort((p, q) => p - q)).map(q => [q, `${q} ${U}`]); };
-    return small('Settings', `<h3 class="sub">Rest timer</h3>${sw('timer', 'Rest timer', s.timer)}${sw('sound', 'Sound or buzz', s.sound, 'When your rest is over')}${setrow('Big exercises', sel('big', s.big, restOpts, 'Rest for big exercises'), 'Such as squats, presses and rows')}${setrow('Medium exercises', sel('medium', s.medium, restOpts, 'Rest for medium exercises'), 'Such as leg curls and side raises')}${setrow('Small exercises', sel('small', s.small, restOpts, 'Rest for small exercises'), 'Such as arms, calves and abs')}${sw('over', 'Count past zero', s.over, 'Shows how long you have gone over')}<h3 class="sub">During a workout</h3>${sw('awake', 'Keep the screen on', s.awake)}${sw('warm', 'Warm-ups', s.warm, 'Found under Swap, skip, how to')}${setrow('Drop set', sel('drop', s.drop, [10, 15, 20, 25, 30, 40, 50].map(v => [v, `${v}% lighter`]), 'Drop set'))}<h3 class="sub">Weights</h3>${setrow('Pounds or kilograms', sel('unit', U, [['lb', 'lb'], ['kg', 'kg']], 'Pounds or kilograms'))}${setrow('Smallest step, barbell', sel('barbell', s.barbell, so(s.barbell), 'Smallest step, barbell'), 'Both sides together. Also machines you load with plates')}${setrow('Smallest step, dumbbell', sel('dumbbell', s.dumbbell, so(s.dumbbell), 'Smallest step, dumbbell'))}${setrow('Smallest step, machine', sel('machine', s.machine, so(s.machine), 'Smallest step, machine'), 'Weight stacks and cables')}`);
+    return small('Settings', `<h3 class="sub">Rest timer</h3>${sw('timer', 'Rest timer', s.timer)}${sw('sound', 'Sound or buzz', s.sound, 'When your rest is over')}${setrow('Big exercises', sel('big', s.big, restOpts, 'Rest for big exercises'), 'Such as squats, presses and rows')}${setrow('Medium exercises', sel('medium', s.medium, restOpts, 'Rest for medium exercises'), 'Such as leg curls and side raises')}${setrow('Small exercises', sel('small', s.small, restOpts, 'Rest for small exercises'), 'Such as arms, calves and abs')}${sw('over', 'Count past zero', s.over, 'Shows how long you have gone over')}<h3 class="sub">During a workout</h3>${sw('awake', 'Keep the screen on', s.awake)}${sw('light', 'Light days', lightOn(), 'Go lighter when a muscle worked hard the day before')}${sw('warm', 'Warm-ups', s.warm, 'Found under Swap, skip, how to')}${setrow('Drop set', sel('drop', s.drop, [10, 15, 20, 25, 30, 40, 50].map(v => [v, `${v}% lighter`]), 'Drop set'))}<h3 class="sub">Weights</h3>${setrow('Pounds or kilograms', sel('unit', U, [['lb', 'lb'], ['kg', 'kg']], 'Pounds or kilograms'))}${setrow('Smallest step, barbell', sel('barbell', s.barbell, so(s.barbell), 'Smallest step, barbell'), 'Both sides together. Also machines you load with plates')}${setrow('Smallest step, dumbbell', sel('dumbbell', s.dumbbell, so(s.dumbbell), 'Smallest step, dumbbell'))}${setrow('Smallest step, machine', sel('machine', s.machine, so(s.machine), 'Smallest step, machine'), 'Weight stacks and cables')}`);
   },
   news: () => small("What's new", NEWS.map(n => `<h3 class="sub">Version ${n[0]}</h3><div class="help"><ul>${n[2].map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>${para(n[1])}`).join('')),
   help: () => small('Help', HELP.map((h, i) => row('helpp', h[0], { v: i })).join('')),
@@ -742,7 +764,7 @@ const n0 = (v, d = 0) => typeof v === 'number' && Number.isFinite(v) ? v : d, s0
 function cleanTg(t) { if (!t || typeof t !== 'object') return undefined; const o = { k: s0(t.k, 12) }; for (const k of ['w', 'r']) if (typeof t[k] === 'number') o[k] = t[k]; for (const k of ['back', 'jump', 'stall', 'old']) if (t[k] && typeof t[k] === 'object') { o[k] = { w: n0(t[k].w), r: n0(t[k].r, 1) }; if (t[k].n) o[k].n = n0(t[k].n, 1); } return o; }
 function cleanE(e) {
   const q = { x: e.x, m: n0(e.m), u: unit0(e.u), sets: e.sets.filter(s => s && Number.isFinite(s.r) && s.r > 0).map(s => { const z = { w: Number.isFinite(s.w) ? s.w : null, r: s.r }; for (const k of ['t', 'tw', 'tr']) if (Number.isFinite(s[k])) z[k] = s[k]; if (s.d) z.d = 1; if (okBy(s.by)) z.by = s.by; return z; }) };
-  if (Number.isFinite(e.bw)) q.bw = e.bw; if (e.cnt) q.cnt = 1; if (e.tg) q.tg = cleanTg(e.tg); if (e.easy) q.easy = true; if (e.odd === 'ask' || e.odd === 'ok') q.odd = e.odd; return q;
+  if (Number.isFinite(e.bw)) q.bw = e.bw; if (e.cnt) q.cnt = 1; if (e.tg) q.tg = cleanTg(e.tg); if (e.easy) q.easy = true; if (e.light) q.light = 1; if (e.odd === 'ask' || e.odd === 'ok') q.odd = e.odd; return q;
 }
 function cleanW(w) {
   if (!w || !okId(w.id) || !Number.isFinite(w.t0) || !Array.isArray(w.ex)) return null;
@@ -755,7 +777,7 @@ const okKey = k => /^[\w*-]{1,40}\|[\w-]{1,60}(\|\d+)?$/.test(k), each = o => o 
 function fromCopy(o) {
   const s = o.state, d = DEF(), empty = !W.length, had = new Set(W.map(w => w.id)), src = new Set(W.map(w => w.src).filter(Boolean)), add = o.log.map(cleanW).filter(w => w && !had.has(w.id) && !(w.src && src.has(w.src))), su = s.setup || {}, se = s.set || {};
   const N = { setup: { place: ['Gym', 'Home', 'Both'].includes(su.place) ? su.place : 'Gym', equip: Array.isArray(su.equip) ? su.equip.filter(e => KIT.some(k => k[0] === e)) : null, days: clamp(n0(su.days, 3), 2, 5), exp: EXP.some(e => e[0] === su.exp) ? su.exp : null, len: LEN.some(l => l[0] === su.len) ? su.len : null, kind: KINDS.some(k => k[0] === su.kind) ? su.kind : null, done: !!su.done }, set: { ...d.set }, plan: cleanPlan(s.plan), draft: cleanPlan(s.draft), saved: many(s.saved).map(cleanPlan).filter(q => q && q.days.length), pos: n0(s.pos), easy: n0(s.easy), ranges: {}, aim: {}, cur: {}, by: {}, hideSafety: !!s.hideSafety };
-  for (const k in d.set) if (typeof se[k] === typeof d.set[k]) N.set[k] = se[k]; N.set.unit = unit0(se.unit); for (const k of ['barbell', 'dumbbell', 'machine']) if (!(N.set[k] > 0)) N.set[k] = d.set[k]; for (const k of ['big', 'medium', 'small']) N.set[k] = clamp(n0(N.set[k], 120), 10, 900); N.set.drop = clamp(n0(N.set.drop, 20), 5, 80);
+  for (const k in d.set) if (typeof se[k] === typeof d.set[k]) N.set[k] = se[k]; if (se.light === false) N.set.light = false; N.set.unit = unit0(se.unit); for (const k of ['barbell', 'dumbbell', 'machine']) if (!(N.set[k] > 0)) N.set[k] = d.set[k]; for (const k of ['big', 'medium', 'small']) N.set[k] = clamp(n0(N.set[k], 120), 10, 900); N.set.drop = clamp(n0(N.set.drop, 20), 5, 80);
   for (const [k, v] of each(s.ranges)) if (okId(k) && Array.isArray(v) && v[0] > 0 && v[1] >= v[0]) { N.ranges[k] = [n0(v[0], 8), n0(v[1], 12)]; const t = s.aim && s.aim[k]; if (Number.isFinite(t) && t > 0) N.aim[k] = Math.min(t, Date.now()); }
   for (const [k, v] of each(s.cur)) if (okKey(k)) N.cur[k] = n0(v); for (const [k, v] of each(s.by)) if (okId(k) && okBy(v)) N.by[k] = v; for (const k of ['savedAt', 'firstAt']) if (Number.isFinite(s[k])) N[k] = s[k];
   for (const c of many(s.custom)) if (c && okId(c.id) && !S.custom.some(q => q.id === c.id) && !BYID.has(c.id)) S.custom.push({ id: c.id, n: s0(c.n, 60) || 'Exercise', eq: s0(c.eq, 30), mu: s0(c.mu, 30), sub: s0(c.sub), lo: clamp(n0(c.lo, 8), 1, 600), hi: clamp(n0(c.hi, 12), 1, 600), k: c.k === 'a' || WHAT.some(w => w[0] === c.k) ? c.k : 'w', f: n0(c.f) & 15, how: '' });
@@ -842,7 +864,7 @@ const P = () => topS().p;
 const afterThoughts = () => { const now = Date.now(), base = Math.max(S.askAt || 0, S.savedAt || 0, S.firstAt || now); if (now - base >= 7 * DAY && alive().length) { S.askAt = now; save('state'); root('today', 'saverem'); } else home(); };
 const STEPS = [[2.5, 1.25], [5, 2.5], [10, 5], [1, .5], [2, 1], [20, 10], [15, 10], [25, 10]];
 function setUnit(u) { const s = S.set; if (u === s.unit) return; for (const k of ['barbell', 'dumbbell', 'machine']) { const m = STEPS.find(p => p[u === 'kg' ? 0 : 1] === s[k]); s[k] = m ? m[u === 'kg' ? 1 : 0] : (k === 'machine' ? [10, 5] : [5, 2.5])[u === 'kg' ? 1 : 0]; } s.unit = u; }
-const refresh = () => { if (A) for (const e of A.w.ex) if (!real(e).length && e.cur) prep(e); };
+const refresh = () => { if (A) for (const e of A.w.ex) if (!real(e).length) { if (e.cur) prep(e); else mark(e); } };
 const pickFor = {
   add: id => { if (!A) startWork(null); let i = A.w.ex.findIndex(e => e.x === id); if (i < 0) { i = A.w.ex.push(newEntry(id)) - 1; const p = A.w.ex[i - 1]; if (p) p.ss = undefined; } openEx(i, true); },
   swap: id => {
@@ -873,7 +895,8 @@ const ACT = {
   rmex: () => { const p = P(), d = target(p).days[p.i]; d.ex.splice(p.j, 1); if (d.ex.length) d.ex[d.ex.length - 1].ss = undefined; delete d.mins; save('state'); back(); },
   laterown: () => { const d = S.draft; d.days = d.days.filter(q => q.ex.length); if (!d.days.length) { save('state'); render(); return note('Add a workout with at least one exercise first.'); } S.draft = null; later(d); },
   saveplan: () => { const p = P(), d = target(p); if (!d.days.some(q => q.ex.length)) return note('Add a workout with at least one exercise first.'); d.days = d.days.filter(q => q.ex.length); if (p.own) return adopt(d); S.pos %= d.days.length; save('state'); home(); },
-  easy: () => { S.easy = S.easy > Date.now() ? 0 : Date.now() + 7 * DAY; refresh(); save(); render(); }, otherday: v => go('todays', { i: +v }), work: v => { if (A) return resume(); const i = +v; if (!S.plan.days[i].ex.length) return note('This workout has no exercises yet.'); startWork(S.plan.days[i], i); openEx(0); }, how: v => go('how', { x: v }), keep: resume,
+  easy: () => { const on = S.easy > Date.now(); S.easy = on ? 0 : Date.now() + 7 * DAY; refresh(); save(); if (!onEx()) return render(); root('today', 'ex'); note(on ? 'Easy week is off.' : `Easy week until ${dateTxt(S.easy)}.${real(curE()).length ? ' It starts with your next exercise.' : ' Your targets will wait.'}`); },
+  gohard: () => { A.hard = 1; refresh(); save('now'); render(); }, dolater: () => { const j = nextIndex(); if (j < 0) return ACT.shut(); openEx(j, true); note('Saved for later. We bring you back to it.'); }, otherday: v => go('todays', { i: +v }), work: v => { if (A) return resume(); const i = +v; if (!S.plan.days[i].ex.length) return note('This workout has no exercises yet.'); startWork(S.plan.days[i], i); openEx(0); }, how: v => go('how', { x: v }), keep: resume,
   tile: v => {
     const e = curE(), log = v[0] === 's', k = +v.slice(1); if (ed && ed.e === e && (log ? ed.j : ed.n) === k) return; if (!keepOpen(true)) return; if (e.sk) return ACT.unskip(); if (!log && k === real(e).length + 1) return render();
     const q = log ? e.sets[k] : ahead(e)[k - real(e).length - 1], c = { w: q.w, r: q.r, help: q.w < 0, by: log ? q.by : S.by[e.x], was: { w: q.w, r: q.r } }; ed = log ? { e, j: k, c } : { e, n: k, c }; render();
@@ -916,7 +939,7 @@ const ACT = {
     if (p.kind === 'next') { const e = curE(), a = X(e.x).k === 'a', key = mkey(e.x, A.w.g, e.m), w = Math.abs(e.cur.old.w); if (a ? v >= w : v <= w) return note(`It should be ${a ? 'less help' : 'more'} than ${nf(w)} ${e.u}.`); const m = S.mach[key] = S.mach[key] || {}; m.list = [...new Set([...(m.list || []), w, v])].sort((a, b) => a - b); }
     refresh(); save(); back();
   },
-  gym: v => { S.gym = v; save('state'); render(); }, mach: v => go('machine', { k: v }), usem: () => { const q = keyParts(P().k); S.cur[q.g + '|' + q.x] = q.m; save('state'); render(); }, toggle: v => { S.set[v] = !S.set[v]; save('state'); render(); },
+  gym: v => { S.gym = v; save('state'); render(); }, mach: v => go('machine', { k: v }), usem: () => { const q = keyParts(P().k); S.cur[q.g + '|' + q.x] = q.m; save('state'); render(); }, toggle: v => { S.set[v] = v === 'light' ? !lightOn() : !S.set[v]; if (v === 'light') refresh(); save(); render(); },
   helpp: v => go('helpp', { i: +v }), anex: v => go('anex', { k: v }), pastw: v => go('pastw', { id: v }), pastmore: () => { P().n = (P().n || 60) + 60; render(); }, pastadd: () => go('all', { for: 'past', id: P().id }), binask: () => { P().bin = true; render(); }, binno: () => { P().bin = false; render(); }, binyes: v => { W.find(q => q.id === v).del = Date.now(); save('log'); back(); note('Moved to the bin.'); }, bring: v => { delete W.find(q => q.id === v).del; save('log'); back(); note('It is back.'); },
   pastnext: () => { const d = $('#pd').value.split('-').map(Number), i = +$('#pw').value; if (d.length !== 3 || !d[0]) return note('Pick a day first.'); const t = new Date(d[0], d[1] - 1, d[2], 12).getTime(); if (dayNo(t) > today()) return note('That day has not happened yet.'); const pd = i >= 0 && S.plan.days[i], w = { id: uid(), t0: Math.min(t, Date.now()), name: pd ? pd.name : '', g: S.gym, fresh: true, ex: pd ? pd.ex.map(e => ({ x: e.x, m: curM(e.x), u: unitOf(mkey(e.x, S.gym, curM(e.x))), sets: [] })) : [] }; if (pd) { w.day = i; w.pid = S.plan.id; } W.push(w); save('log'); swap('pastw', { id: w.id }); },
   editset: v => { const [wid, i, j] = v.split('|'); go('editset', { wid, i: +i, j: +j }); }, setdel: () => { const p = P(), w = exFor(p), e = w.ex[p.i]; e.sets.splice(p.j, 1); afterEdit(w, e, p); },
