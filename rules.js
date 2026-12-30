@@ -17,30 +17,30 @@ const Rules = (() => {
     under(w) { const a = this.w.filter(v => v < w - E); return a.length ? a[a.length - 1] : null; }
     below(limit) { const a = this.w.filter(v => v + this.bw <= limit + E); return a.length ? a[a.length - 1] : null; }
   }
-  const S = (w, r, k) => ({ w, r, k });
+  const S = (w, r, k) => ({ w, r, k }), cap = (L, t) => L.aimed ? Math.min(t, L.hi) : t;      // L.aimed: he picked this target himself, so nothing asks for more reps than it on a new weight
   function ruleF(L, w, r, target, sc, k = 'ease') {
     sc = sc || score(w + L.bw, r);
     const n = L.below(sc / mult(target) * 1.01);
     if (n === null || n >= w) return S(w, r + 1, 'one');
     const t = Math.max(target, match(sc * .99, n + L.bw));
-    return t > L.hi + 3 ? S(w, r + 1, 'one') : S(n, t, k);
+    return t > L.hi + 3 ? S(w, r + 1, 'one') : S(n, cap(L, t), k);
   }
   function ruleC(L, w, r, sc) {
     sc = sc || score(w + L.bw, r); const n = L.above(w);
     if (n === null) return S(w, Math.min(r + 1, 20), 'top');
     const t = match(sc, n + L.bw);
     if (raw(sc, n + L.bw) <= 4 + E) return S(w, Math.min(r + 1, 20), r >= 20 ? 'toobig' : 'climbmax');
-    if (t >= L.lo) return S(n, t, 'up');
+    if (t >= L.lo - (L.aimed && r >= L.hi + 2 ? 1 : 0)) return S(n, cap(L, t), 'up');      // his own target, passed by 2 or more: landing one rep under it is close enough
     return r >= L.hi + 3 ? S(n, t, 'expect') : S(w, r + 1, 'climb');
   }
   function ruleD(L, w, r, sc) {
     const load = w + L.bw; sc = sc || score(load, r);
     const n = L.below(Math.min(sc / mult(L.mid), load * 1.1));
-    return n !== null && n > w ? S(n, match(sc, n + L.bw), 'outgrown') : null;
+    return n !== null && n > w ? S(n, cap(L, match(sc, n + L.bw)), r >= L.hi + 3 ? 'outgrown' : 'up') : null;
   }
   const middle = a => a.slice(-3).sort((x, y) => x - y)[1];
   function next(L, w, r, target = null, o = {}) {
-    const { misses = 0, normals = [], badBefore = false } = o;
+    const { misses = 0, normals = [], badBefore = false, aim = false } = o;      // aim: the target was changed after this set
     if (r > 20) return S(w, r + 1, 'repsonly');
     const sc = o.sc || score(w + L.bw, r);
     if (normals.length >= 3 && r < L.lo) {
@@ -49,12 +49,13 @@ const Rules = (() => {
       if (badBefore) return ruleF(L, w, r, target || L.lo, sc);
     }
     if (r < L.lo) {
+      if (aim) return ruleF(L, w, r, L.lo, sc, 'aim');
       if (!target || r >= target) return r < 5 ? ruleF(L, w, r, L.lo, sc) : S(w, r + 1, 'one');
       if (target - r === 1 && !misses) return S(w, target, 'oneshort');
       return ruleF(L, w, r, target, sc);
     }
     if (target && r < target) return S(w, target, normals.length >= 3 && sc <= middle(normals) * .925 + E ? 'offday' : 'same');
-    if (r >= L.hi + 3) { const d = ruleD(L, w, r, sc); if (d) return d; }
+    if (r >= L.hi + 3 || (L.aimed && r > L.hi)) { const d = ruleD(L, w, r, sc); if (d) return d; }
     if (r >= L.hi) return ruleC(L, w, r, sc);
     const two = target && r >= target + 2;
     return S(w, Math.min(L.hi, r + (two ? 2 : 1)), two ? 'two' : 'one');
@@ -62,6 +63,11 @@ const Rules = (() => {
   function second(L, w, r, target, drop = .95, last = null) {
     let sc = score(w + L.bw, r);
     if (sc === null) return S(w, r, 'second');
+    if (L.aimed && r > L.hi) {                // over his own target today: the weight that brings the reps back, by this set's own score as in rule F
+      const n = L.below(Math.min(sc / mult(L.mid), (w + L.bw) * 1.1)), at = (s, v) => Math.max(L.lo, Math.min(L.hi, Math.floor(raw(s, v + L.bw) + E)));
+      const u = L.above(w), t = u === null || r < L.hi + 2 ? 0 : match(sc, u + L.bw);      // big steps: one rep under the target is close enough, as in rule C
+      return n !== null && n > w ? S(n, at(sc, n), 'up') : t >= L.lo - 1 && t > 0 ? S(u, cap(L, t), 'up') : S(w, at(sc * drop, w), 'second');
+    }
     if (target - r >= 2) { const f = ruleF(L, w, r, target, sc, 'lighter'); return f; }
     if (target - r === 1) return S(w, target, 'second');
     sc *= drop; let c = w;
@@ -101,21 +107,22 @@ const Rules = (() => {
   function decide(ss, c) {
     const last = ss[ss.length - 1], L = c.L;
     if (!last) return { k: 'first' };
-    const { w, r } = last, target = last.tr && w === last.tw ? last.tr : null, d = c.days;
+    /* up to 28 days off nothing changes: strength holds for about 3 weeks, and a silent repeat looked like no suggestion at all */
+    const { w, r, aim } = last, target = !aim && last.tr && w === last.tw ? last.tr : null, d = c.days;
     if (d > 182) return { k: 'fresh', old: { w, r } };
+    let base = { w, r };                      // last time's effort. After a change of target: the same effort at the new target
+    if (aim && !c.reps && r <= 20 && (r < L.lo || r > L.hi)) { const g = next(L, w, r, null, { aim, sc: last.sc || undefined }); base = r > L.hi ? (g.w > w ? g : { w, r: L.hi }) : g.w < w ? g : base; }
     if (c.reps) {
+      if (L.aimed && !c.minutes && r >= L.hi) return c.easy || d > 28 ? S(w, Math.max(1, Math.round(L.hi * (c.easy || d > 56 ? .8 : .95))), c.easy ? 'easy' : d > 56 ? 'away26' : 'away8') : S(w, L.hi, 'harder');
       if (c.easy) return S(w, Math.max(1, Math.round(r * .8)), 'easy');
       if (d > 28) return S(w, Math.max(1, Math.round(r * (d > 56 ? .8 : .95))), d > 56 ? 'away26' : 'away8');
-      if (d > 14) return S(w, r, 'away3');
       if (c.minutes) return S(w, r, 'repeat');
       if (target && r < target) return S(w, target, 'same');
       return c.hold ? (r >= L.hi ? S(w, r, 'harder') : S(w, Math.min(L.hi, r + 5), 'one')) : S(w, r + 1, 'one');
     }
-    if (c.easy) { const e = lighter(L, w, r, .8); return S(e.w, e.r, 'easy'); }
-    if (d > 28) { const old = last.tg && last.tg.back || { w, r }, e = lighter(L, old.w, old.r, d > 56 ? .8 : .95); return { ...e, k: d > 56 ? 'away26' : 'away8', back: old }; }
-    if (d > 14) return S(w, r, 'away3');
-    if (c.exDays > 56) return S(w, r, 'repeat');
-    const t = last.tg || {}, on = last.tr && w === last.tw;
+    if (c.easy) { const e = lighter(L, base.w, base.r, .8); return S(e.w, e.r, 'easy'); }
+    if (d > 28) { const old = !aim && last.tg && last.tg.back || { w: base.w, r: base.r }, e = lighter(L, old.w, old.r, d > 56 ? .8 : .95); return { ...e, k: d > 56 ? 'away26' : 'away8', back: old }; }
+    const t = !aim && last.tg || {}, on = !aim && last.tr && w === last.tw;
     if (t.back && on) {
       const old = t.back;
       if (r < last.tr) return { ...S(w, last.tr, 'backhold'), back: old };
@@ -138,7 +145,7 @@ const Rules = (() => {
     }
     let misses = 0;
     for (let i = ss.length - 2; i >= 0 && missed(ss[i]) && ss[i].tw === last.tw && ss[i].tr === last.tr; i--) misses++;
-    const g = next(L, w, r, target, { misses, normals: p.normals, badBefore: p.badBefore, sc: last.sc || undefined });
+    const g = next(L, w, r, target, { misses, normals: p.normals, badBefore: p.badBefore, aim, sc: last.sc || undefined });
     if (g.k === 'expect') g.jump = { w, r };
     return g;
   }

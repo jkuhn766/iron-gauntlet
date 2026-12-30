@@ -1,6 +1,6 @@
 'use strict';
 /* Iron Gauntlet. Screens and taps. The rules are in rules.js, plan making in plan.js, saving in store.js, exercises, plans and help in data.js, the feedback address in config.js. */
-const APP = '1.9.0', FEEDBACK = CONFIG.feedback, TESTING = true, DAY = 864e5, $ = s => document.querySelector(s);
+const APP = '1.10.0', FEEDBACK = CONFIG.feedback, TESTING = true, DAY = 864e5, $ = s => document.querySelector(s);
 const ua = navigator.userAgent, IOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), ANDROID = /Android/.test(ua);
 const INSTALLED = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -9,6 +9,7 @@ const r2 = Rules.r2, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), plural = 
 
 /* ---------- patch notes: shown under You, What's new, and kept in step with app-tests/patch-notes.md ---------- */
 const NEWS = [
+  ["1.10.0", "29 December 2026", ["Every exercise in a plan now has one number of sets, usually 3. Shorter workouts use 2 on some, longer ones 4. Plans you already have are updated too.", "Done takes you straight to the next set, with the rest clock on the same screen. Every set is listed, done and to come, and you move on when they are all done.", "You now get a suggestion after up to four weeks away. Before, it just repeated your last numbers.", "Change the number of sets as you go. Tap the set count under the exercise name. It is for this workout only, and sets you logged always stay.", "Your target reps now show under the exercise name. Tap to pick a range or a single number. We remember it for that exercise, and suggestions follow it at once.", "Finish a workout with a new trophy and you get a proper reveal. Tap anywhere to move on."]],
   ["1.9.0", "29 December 2026", ["During an exercise, every set you logged is listed above the circles. Tap its weight or reps to change it.", "Hit Done by mistake? Tap Undo beside your latest set, and its numbers go back into the circles.", "Whole workout now takes you to any exercise and back. You keep your place, your rest timer and any numbers you typed."]],
   ["1.8.0", "29 December 2026", ["Plans now offers Made for you and Build my own up front. Ready-made plans are under See all plans."]], ["1.7.0", "29 December 2026", ["Every pull-up and chin-up, whatever the grip, now works like the regular Pull-Up, including suggesting when to add weight.", "Added weight on bench dips and push-ups now counts towards the Champion (new best) and Titan (one exercise, up from where you started) trophies. Your body weight counts as part of the lift.", "For these exercises, trophies count from workouts you log from now on. Trophies you already have stay.", "Trophies have plain names now, such as Workhorse for workouts done and Champion for a new best. The old name sits underneath, and nothing you earned has changed."]],
   ["1.6.0", "29 December 2026", ["Pull-ups, chin-ups, dips and push-ups now start at 0 added. Tap the 0 to add weight.", "Added weight? Pick how: Dumbbell, Weight belt, Plate, Weighted vest or Other. We remember it for each exercise, and past workouts show it.", "Bench dips, neutral grip and wide grip pull-ups can take added weight too."]],
@@ -23,7 +24,7 @@ const NEWS = [
 /* every unassisted pull-up and chin-up works like the regular one (k 'b'), also those that were reps only before 1.7.0; "was" remembers that */
 const pullB = x => x.k === 'r' && ['Bodyweight', 'Rings'].includes(x.eq) && /\b(pull|chin).?ups?\b/i.test(x.n) && !/assist|raise|band/i.test(x.n) ? { ...x, k: 'b', was: 'r' } : x;
 const LIST = DB.x.map(x => pullB({ id: x[0], n: x[1], eq: DB.eq[x[2]], mu: DB.mu[x[3]], sub: x[4], lo: x[5], hi: x[6], k: x[7], f: x[8], how: x[9] })), BYID = new Map(LIST.map(x => [x.id, x]));
-const DEF = () => ({ v: 1, tidy: 1, setup: { place: 'Gym', equip: null, days: 3, exp: null, len: null, kind: null, done: false }, set: { unit: 'lb', big: 180, medium: 120, small: 90, timer: true, sound: true, over: true, awake: true, warm: true, drop: 20, barbell: 5, dumbbell: 5, machine: 10 }, plan: null, pos: 0, draft: null, easy: 0, bw: [], gyms: [{ id: 'g1', n: 'Main gym' }], gym: 'g1', mach: {}, cur: {}, by: {}, custom: [], ranges: {}, hideSafety: false, seenAdd: false });
+const DEF = () => ({ v: 1, tidy: 1, setup: { place: 'Gym', equip: null, days: 3, exp: null, len: null, kind: null, done: false }, set: { unit: 'lb', big: 180, medium: 120, small: 90, timer: true, sound: true, over: true, awake: true, warm: true, drop: 20, barbell: 5, dumbbell: 5, machine: 10 }, plan: null, pos: 0, draft: null, easy: 0, bw: [], gyms: [{ id: 'g1', n: 'Main gym' }], gym: 'g1', mach: {}, cur: {}, by: {}, custom: [], ranges: {}, aim: {}, hideSafety: false, seenAdd: false });
 let S = DEF(), W = [], A = null, stack = [{ s: 'first', p: {} }], T = null, switching = null, installEvt = null, imp = null, fin = null;
 const data = () => ({ state: S, log: W, now: A });
 let full = false;
@@ -59,7 +60,8 @@ const rtxt = (x, r) => x.k === 's' ? plural(r, 'second') : x.k === 'm' ? plural(
 const st = (x, w, r, u) => [wtxt(x, w, u), rtxt(x, r)].filter(Boolean).join(', ');
 const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const dateTxt = t => { const d = new Date(t); if (dayNo(t) === today()) return 'Today'; return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''}`; };
-const rangeTxt = (x, r) => x.k === 's' ? `hold ${r.lo} to ${r.hi} seconds` : x.k === 'm' ? 'minutes' : `${r.lo} to ${r.hi} reps`;
+const loHi = r => r.lo === r.hi ? String(r.lo) : `${r.lo} to ${r.hi}`, plural2 = (t, w) => `${t} ${w}${t === '1' ? '' : 's'}`;
+const rangeTxt = (x, r) => x.k === 's' ? `hold ${loHi(r)} seconds` : x.k === 'm' ? 'minutes' : plural2(loHi(r), 'rep');
 const setsTxt = e => e.max > e.min ? `${e.min} or ${e.max} sets` : plural(e.min, 'set');
 const lineTxt = e => { const x = X(e.x); return `${setsTxt(e)}, ${rangeTxt(x, range(e.x, e))}${x.f & 1 ? ' each side' : ''}`; };
 
@@ -96,7 +98,7 @@ function note(t) { const n = $('#note'); n.innerHTML = `<p>${esc(t)}</p>`; clear
 function render(moved) {
   const t = topS(), el = $('#app'), was = $('.sets'), at = !moved && was ? was.scrollTop : 1e6; clearInterval(T); T = null;
   el.innerHTML = SCREEN[t.s](t.p); document.body.className = live() || el.querySelector('.dim') ? 'dark' : ''; document.documentElement.dataset.screen = t.s;
-  const l = $('.sets'), o = l && l.querySelector('.ed'); if (l) { l.scrollTop = at; if (o && (o.offsetTop < l.scrollTop || o.offsetTop + o.offsetHeight > l.scrollTop + l.clientHeight)) l.scrollTop = o.offsetTop; }
+  const l = $('.sets'), o = l && (l.querySelector('.ed') || (moved && l.querySelector('.nx'))); if (l) { l.scrollTop = moved ? 0 : at; if (o && (o.offsetTop < l.scrollTop || o.offsetTop + o.offsetHeight > l.scrollTop + l.clientHeight)) l.scrollTop = o.offsetTop + Math.min(0, o.offsetHeight - l.clientHeight); }
   if (moved) { scrollTo(0, 0); const h = el.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
   if (live() && resting()) { tick(); T = setInterval(tick, 250); }
 }
@@ -115,20 +117,21 @@ function sessions(key, before = Infinity) {                   // every past sess
   }
   return out.sort((a, b) => a.t - b.t);
 }
+const beforeAim = (id, t) => !!(S.aim && S.aim[id] > t);          // logged before he changed the target: what it aimed for then no longer counts
 const isReps = (x, u) => ['r', 's', 'm'].includes(x.k) || ((x.k === 'b' || x.k === 'a') && bwNow(u) === null);
 function sess(e, x, u, w) {
   const bw = usesBw(x) ? (e.bw != null ? conv(e.bw, e.u, u) : bwNow(u) || 0) : 0, repsOnly = isReps(x, u);
-  let s = real(e).map(q => ({ w: q.w == null ? (x.was ? 0 : null) : conv(q.w, e.u, u), r: q.r, tw: q.tw == null ? null : conv(q.tw, e.u, u), tr: q.tr }));
+  let s = real(e).map(q => ({ w: q.w == null ? (x.was ? 0 : null) : conv(q.w, e.u, u), r: q.r, t: q.t, tw: q.tw == null ? null : conv(q.tw, e.u, u), tr: q.tr }));
   if (repsOnly) s = s.map(q => ({ ...q, w: q.w || 0, tw: q.tr ? q.w || 0 : null })); else s = s.filter(q => q.w !== null && (x.k !== 'w' || q.w > 0));
   if (!s.length) return null;
-  const c = repsOnly ? s[0] : Rules.counted(s, bw), sc = repsOnly ? null : Rules.score(c.w + bw, c.r), a = s[0], b = s[1], sa = !repsOnly && Rules.score(a.w + bw, a.r), sb = b && !repsOnly && Rules.score(b.w + bw, b.r);
-  return { t: w.t0, wid: w.id, w: c.w, r: c.r, sc, tw: c.tw, tr: c.tr, bw, tg: e.u === u ? e.tg : e.tg && { k: e.tg.k }, second: b ? { w: b.w, r: b.r } : null, drop: sa && sb ? sb / sa : null };
+  const c = repsOnly ? s[0] : Rules.counted(s, bw), aim = beforeAim(e.x, c.t || w.t0), sc = repsOnly ? null : Rules.score(c.w + bw, c.r), a = s[0], b = s[1], sa = !repsOnly && Rules.score(a.w + bw, a.r), sb = b && !repsOnly && Rules.score(b.w + bw, b.r);
+  return { t: w.t0, wid: w.id, w: c.w, r: c.r, sc, tw: aim ? null : c.tw, tr: aim ? undefined : c.tr, aim, bw, tg: e.u === u ? e.tg : e.tg && { k: e.tg.k }, second: b ? { w: b.w, r: b.r } : null, drop: sa && sb ? sb / sa : null };
 }
 function stepOf(x, u) { const s = S.set, f = u === s.unit ? 1 : u === 'kg' ? .5 : 2, v = x.k === 'a' ? s.machine : x.k === 'b' ? s.dumbbell : (perGym(x) && !(x.f & 8) && x.eq !== 'Smith machine') ? s.machine : ['Dumbbells', 'Kettlebells', 'Misc'].includes(x.eq) ? s.dumbbell : s.barbell; return v * f; }
 function liftFor(key, rg, ss) {
   const x = X(keyParts(key).x), u = unitOf(key), mc = S.mach[key], last = ss[ss.length - 1], known = ((mc && mc.list) || []).map(v => x.k === 'a' ? -Math.abs(v) : v);
   const w = Rules.weights(stepOf(x, u), { anchor: perGym(x) && last ? last.w : 0, neg: x.k === 'a' || x.k === 'b', max: x.k === 'a' ? 0 : Infinity, known });
-  return new Rules.Lift(rg.lo, rg.hi, w, usesBw(x) ? bwNow(u) || 0 : 0);
+  const L = new Rules.Lift(rg.lo, rg.hi, w, usesBw(x) ? bwNow(u) || 0 : 0); L.aimed = !!S.aim[x.id]; return L;
 }
 function sinceMuscle(mu, before) { let t = 0; for (const w of W) if (!w.del && w.t0 < before && w.t0 > t && w.ex.some(e => X(e.x).mu === mu && real(e).length)) t = w.t0; return t; }
 function suggest(key, rg, now = Date.now()) {                  // the suggestion for the first set
@@ -150,19 +153,19 @@ function prep(e) {                                              // fills in both
     e.cur = q.t.k === 'first' || q.t.k === 'fresh' ? { sel: 'new', first: true, w: null, r: x.k === 's' || x.k === 'm' ? rg.lo : q.L.mid } : { sel: 'old', old: { w: q.last.w, r: q.last.r }, nu: { w: q.t.w, r: q.t.r }, w: q.last.w, r: q.last.r };
     return;
   }
-  const p = done[done.length - 1], w = p.w, one = done.length === 1; let n;
-  if (isReps(x, e.u) || w === null) { const l = q.last && q.last.second; n = { w, r: p.tr && p.r < p.tr ? p.tr : l && l.r + 1 <= p.r ? l.r + 1 : p.r }; }
-  else if (e.easy || (e.tg && /^away/.test(e.tg.k))) n = { w, r: p.r };
+  const p = done[done.length - 1], w = p.w, one = done.length === 1, was = beforeAim(e.x, p.t || A.w.t0), aimed = !!S.aim[e.x] && x.k !== 'm'; let n;      // was: the target changed after this set
+  if (isReps(x, e.u) || w === null) { const l = q.last && q.last.second; n = { w, r: !was && p.tr && p.r < p.tr ? p.tr : l && l.r + 1 <= p.r ? l.r + 1 : p.r }; if (aimed) n.r = Math.min(n.r, rg.hi); }
+  else if (e.easy || (e.tg && /^away/.test(e.tg.k))) n = { w, r: aimed ? Math.min(p.r, rg.hi) : p.r };
   else {
-    const L = q.L, tr = p.tr && p.tw === p.w ? p.tr : p.r; if (!L.w.includes(w)) L.w = [...L.w, w].sort((a, b) => a - b);
-    if (e.tg && e.tg.jump && p.tw === p.w && one) { const sc = Rules.score(w + L.bw, p.r); n = tr - p.r >= 2 ? { w: e.tg.jump.w, r: Math.min(20, e.tg.jump.r + 1) } : { w, r: sc ? Math.max(1, Math.floor(Rules.raw(sc * .95, w + L.bw) + 1e-9)) : p.r }; }
+    const L = q.L, tr = was || (aimed && p.tw !== p.w) ? clamp(p.r, rg.lo, rg.hi) : p.tr && p.tw === p.w ? p.tr : p.r; if (!L.w.includes(w)) L.w = [...L.w, w].sort((a, b) => a - b);
+    if (!was && e.tg && e.tg.jump && p.tw === p.w && one) { const sc = Rules.score(w + L.bw, p.r); n = tr - p.r >= 2 ? { w: e.tg.jump.w, r: Math.min(20, e.tg.jump.r + 1) } : { w, r: sc ? Math.max(1, Math.floor(Rules.raw(sc * .95, w + L.bw) + 1e-9)) : p.r }; }
     else n = Rules.second(L, w, p.r, tr, one ? dropFactor(q.ss) : .95, one && q.last ? q.last.second : null);
   }
   e.cur = { sel: 'old', old: { w, r: p.r, again: true }, nu: { w: n.w, r: n.r, k: n.k || 'second' }, w, r: p.r };
 }
 const MSG = {
-  one: (x, l, n) => ['One more', `You did ${l}. Try ${rtxt(x, n.r)}.`], two: (x, l, n) => ['You had plenty left', `Go for two more reps today: ${n.t}.`], up: (x, l, n) => ['Time to go up', `You did ${l}. Try ${n.t}.`],
-  climb: (x, l, n, L) => ['Big step ahead', `Get to ${L.hi + 3} reps here first, then move up. Today, try ${n.t}.`], climbmax: (x, l, n) => ['Big step ahead', `The next weight is a big jump, so build up here first. Today, try ${n.t}.`], toobig: () => ["That's a very big step", 'Try a smaller plate, another machine, or slower reps.'], top: (x, l, n) => ['One more', `This is the heaviest weight we know here. Try ${n.t}.`],
+  aim: (x, l, n) => ['Your new target', `You did ${l}. For your new target, try ${n.t}.`], one: (x, l, n) => ['One more', `You did ${l}. Try ${rtxt(x, n.r)}.`], two: (x, l, n) => ['You had plenty left', `Go for two more reps today: ${n.t}.`], up: (x, l, n) => ['Time to go up', `You did ${l}. Try ${n.t}.`],
+  climb: (x, l, n, L) => ['Big step ahead', `${L.aimed ? 'Get a few more reps' : `Get to ${L.hi + 3} reps`} here first, then move up. Today, try ${n.t}.`], climbmax: (x, l, n) => ['Big step ahead', `The next weight is a big jump, so build up here first. Today, try ${n.t}.`], toobig: () => ["That's a very big step", 'Try a smaller plate, another machine, or slower reps.'], top: (x, l, n) => ['One more', `This is the heaviest weight we know here. Try ${n.t}.`],
   expect: (x, l, n) => ['Heavier now', `Try ${n.t}. Expect about ${rtxt(x, n.r)}. That's normal.`], jumpon: (x, l, n) => ['Heavier now', `Build back up a rep at a time. Try ${n.t}.`], jumpback: (x, l, n) => ['Ease back a step', `Go back to ${n.t}, then try the jump again.`],
   same: (x, l, n) => ['Same again', `${n.t}. You're close.`], oneshort: (x, l, n) => ['Same again', `${n.t}. One rep either way is normal.`], ease: (x, l, n) => ['Ease back a step', `You did ${l}. Try ${n.t}.`], outgrown: (x, l, n) => ["You've outgrown this", `Try ${n.t}.`],
   halfway: (x, l, n) => ["We'll meet you halfway", `Try ${n.t}.`], offday: (x, l, n) => ['Same again', `Everyone has off days. ${n.t}.`], lighter: (x, l, n) => ['Want it a little lighter?', `Try ${n.t}.`], second: (x, l, n) => ['If you want another', `${n.t}.`],
@@ -174,25 +177,37 @@ const same = c => !c.first && !!c.nu && r2(c.old.w || 0) === r2(c.nu.w || 0) && 
 function why(e) {
   const x = X(e.x), c = e.cur;
   if (c.first) return e.tg && e.tg.k === 'fresh' ? ['Fresh start', `Begin light. Your old numbers are still here: ${st(x, e.tg.old.w, e.tg.old.r, e.u)}.`] : ['Find your start', firstLine(x, c)];
-  return (MSG[real(e).length ? c.nu.k : e.tg.k] || MSG.one)(x, st(x, c.old.w, c.old.r, e.u), { ...c.nu, t: st(x, c.nu.w, c.nu.r, e.u) }, range(e.x, e));
+  return (MSG[real(e).length ? c.nu.k : e.tg.k] || MSG.one)(x, st(x, c.old.w, c.old.r, e.u), { ...c.nu, t: st(x, c.nu.w, c.nu.r, e.u) }, { ...range(e.x, e), aimed: !!S.aim[e.x] });
 }
 const firstLine = (x, c) => x.k === 'w' ? `Pick a weight you think you can lift for about ${c.r} reps.` : x.k === 'a' ? `Pick enough help to manage about ${c.r} reps.` : x.k === 'm' ? 'Go at an easy pace, then tap the number.' : 'Stop when good form gets hard, then tap the number.';
 
 /* ---------- the workout ---------- */
-const newEntry = (id, pe = {}) => ({ x: id, m: curM(id), min: pe.min || 1, max: pe.max || Math.max(pe.min || 1, 2), lo: pe.lo, hi: pe.hi, rest: pe.rest, ss: pe.ss || undefined, u: null, sets: [] });
+const newEntry = (id, pe = {}) => ({ x: id, m: curM(id), min: clamp(pe.max || 3, 2, 10), max: clamp(pe.max || 3, 2, 10), lo: pe.lo, hi: pe.hi, rest: pe.rest, ss: pe.ss || undefined, u: null, sets: [] });
+/* sets wanted. n: he picked the number for this workout. A superset is done in turns, so its exercises share it */
+const need = e => e.n || (e.easy ? 1 : e.tg && /^away(8|26)/.test(e.tg.k) ? 2 : e.max), more = e => !e.sk && real(e).length < need(e);      // an easy week is one set; the first day after a long break is two
+const setOf = e => { const k = real(e).length + 1, n = need(e); return `Set ${k}${k <= n ? ` of ${n}` : ''}`; };
+const linked = i => { const l = A.w.ex; let a = i, b = i; while (a > 0 && l[a - 1].ss) a--; while (l[b].ss && l[b + 1]) b++; return l.slice(a, b + 1).filter(e => !e.sk || e === l[i]); };
+const fewest = () => Math.max(1, ...linked(A.i).map(e => real(e).length));
+function setCount(v) {
+  const n = clamp(v, fewest(), 10), e = curE(), s = real(e); for (const q of linked(A.i)) q.n = q.min = q.max = n;
+  if (s.length < n) { save('now'); return root('today', 'ex'); }
+  const l = linked(A.i).find(more); if (l) return openEx(A.w.ex.indexOf(l));
+  if (!A.rest || (A.rest.i !== undefined && A.rest.i !== A.i)) A.rest = { s: s[s.length - 1].t, len: restOf(e) }; A.rest.live = false; A.view = 'rest'; save('now'); root('today', 'rest');      // that was the last one: on to the next exercise, when he says so
+}
+function setAim(id, lo, hi, was) { if (was.lo === lo && was.hi === hi) return false; S.ranges[id] = [lo, hi]; S.aim[id] = Date.now(); return true; }
 const curE = () => A.w.ex[A.i], todo = e => !e.sk && !real(e).length;
 /* Looking at another exercise and coming back. A.from: the exercises left part-way, newest last (mid: a set was about to be logged; was: the one gone to already had sets).
    A.rest.live: the rest clock of exercise A.rest.i still runs behind the set screen. */
-const from = () => A.from || (A.from = []), resting = () => !!A && !!A.rest && (A.view === 'rest' || !!A.rest.live), awayFrom = () => A.rest && A.rest.live ? 'rest' : from().length ? X(A.w.ex[from()[from().length - 1].i].x).n : '';
+const from = () => A.from || (A.from = []), resting = () => !!A && !!A.rest && (A.view === 'rest' || !!A.rest.live), elsewhere = () => !!A.rest && !!A.rest.live && A.rest.i !== A.i, awayFrom = () => elsewhere() ? 'rest' : from().length ? X(A.w.ex[from()[from().length - 1].i].x).n : '';
 function jump(i) {
   const f = from(), last = f[f.length - 1], was = !!real(A.w.ex[i]).length, mid = A.view === 'ex' && !(A.rest && A.rest.live);
   if (A.view === 'rest') { A.rest.live = true; A.rest.i = A.i; }
   if (i !== A.i && !f.some(q => q.i === i)) { if (last && last.was) last.was = was; else f.push({ i: A.i, mid, was }); }
   openEx(i, true);
 }
-function goBack() { if (!(A.rest && A.rest.live)) return openEx(from()[from().length - 1].i, true); A.rest.live = false; openEx(A.rest.i, true); A.view = 'rest'; save('now'); root('today', 'rest'); }
+function goBack() { if (!elsewhere()) return openEx(from()[from().length - 1].i, true); if (more(A.w.ex[A.rest.i])) return openEx(A.rest.i, true); A.rest.live = false; openEx(A.rest.i, true); A.view = 'rest'; save('now'); root('today', 'rest'); }
 function nextIndex() {
-  const n = A.w.ex.length, f = from(); for (let k = f.length - 1; k >= 0; k--) { const o = A.w.ex[f[k].i], r = real(o).length; if (f[k].i !== A.i && !o.sk && (r ? f[k].mid || r < (o.easy ? 1 : o.min) : f[k].was)) return f[k].i; }
+  const n = A.w.ex.length, f = from(); for (let k = f.length - 1; k >= 0; k--) { const o = A.w.ex[f[k].i], r = real(o).length; if (f[k].i !== A.i && !o.sk && (r ? f[k].mid || r < need(o) : f[k].was)) return f[k].i; }
   for (let k = 1; k < n; k++) { const j = (A.i + k) % n; if (todo(A.w.ex[j])) return j; } return -1; }
 const nextWord = () => nextIndex() < 0 && !A.free ? 'Finish workout' : 'Next exercise';
 function startWork(d, i) {
@@ -203,6 +218,7 @@ function openEx(i, keep) { A.i = i; A.view = 'ex'; A.left = false; const e = cur
 function leave() { A.left = true; if (!A.w.ex.some(e => e.sets.length)) A = null; save('now'); freeAwake(); home(); }
 function resume() { A.left = false; keepAwake(); save('now'); if (A.view === 'list' || !curE()) root('today', { s: 'all', p: { for: 'add' } }); else if (A.view === 'rest') root('today', 'rest'); else openEx(A.i, true); }
 function done(sure) {
+  if (!sure && Date.now() - (A.last || 0) < 700) return;      // a double tap is not two sets
   const e = curE(), x = X(e.x), c = e.cur, unit = x.k === 's' ? 'seconds' : x.k === 'm' ? 'minutes' : 'reps';
   if (!sure) {
     let q = null; if ((x.k === 'w' || x.k === 'a') && (c.w === null || (x.k === 'w' && c.w === 0))) q = 'No weight yet. Log it without one?'; else if (!c.r) q = `0 ${unit}? Just checking.`; else if (c.w !== null && Math.abs(c.w) >= (e.u === 'kg' ? 450 : 1000)) q = `${commas(Math.abs(c.w))} ${e.u}? Just checking.`; else if (c.r > (x.k === 's' ? 900 : x.k === 'm' ? 600 : 100)) q = `${commas(c.r)} ${unit}? Just checking.`;
@@ -214,11 +230,11 @@ function done(sure) {
   if (canAdd(x) && s.w > 0 && okBy(S.by[e.x])) s.by = S.by[e.x];
   if (!c.first) { s.tw = c.nu.w; s.tr = c.nu.r; }
   if (late(x) && !e.sets.length) e.cnt = 1;
-  const first = !real(e).length; e.sets.push(s); A.n = (A.n || 0) + 1; e.sk = undefined; if (A.rest) A.rest.live = false;
+  const first = !real(e).length; e.sets.push(s); A.last = s.t; A.n = (A.n || 0) + 1; e.sk = undefined; if (A.rest) A.rest.live = false;
   if (first && isOdd(A.w, e)) e.odd = 'ask';
   const mate = e.ss && A.w.ex[A.i + 1];
-  if (mate && !mate.sk && real(mate).length < real(e).length) { prep(e); save('now'); return openEx(A.i + 1); }
-  startRest(TESTING && (A.n === 2 || A.n === 8) && A.asked < 2);
+  if (mate && more(mate) && real(mate).length < real(e).length) { prep(e); save('now'); return openEx(A.i + 1); }
+  startRest(TESTING && A.n >= [2, 8][A.asked]);
 }
 function isOdd(w, e) {                                           // the first set is far from what this machine usually gets
   const s = real(e)[0], x = X(e.x); if (!s || s.w === null || e.easy || !e.tg || e.tg.back || e.tg.stall || e.tg.jump || /^away/.test(e.tg.k) || isReps(x, e.u)) return false;
@@ -236,16 +252,20 @@ function touched(w, e, i) {
   const now = !!A && w === A.w; if (!real(e).length) e.odd = undefined; else if (e.tg && e.odd !== 'ok') { const o = isOdd(w, e); if (!o) e.odd = undefined; else if (now) e.odd = 'ask'; }
   if (!now) return; e.ask = undefined; retarget(e); if (e.cur || i === A.i) reprep(e); save('now');
 }
-function startRest(ask) { const e = curE(); A.rest = { s: Date.now(), len: restOf(e) }; A.view = 'rest'; readySound(); prep(e); if (ask) A.asked++; save('now'); root('today', ask ? 'restq' : 'rest'); }
+/* sets still to do: straight to the next one, with the rest clock running on that screen. All done: the rest screen, which leads to the next exercise */
+function startRest(ask) {
+  const e = curE(); A.rest = { s: Date.now(), len: restOf(e) }; readySound(); const l = linked(A.i).filter(more).sort((a, b) => real(a).length - real(b).length)[0];
+  if (l) { prep(e); A.rest.live = true; A.rest.i = A.w.ex.indexOf(l); return openEx(A.rest.i); }
+  A.view = 'rest'; prep(e); if (ask) A.asked++; save('now'); root('today', ask ? 'restq' : 'rest'); }
 function again() { const p = A.i > 0 && A.w.ex[A.i - 1]; openEx(p && p.ss && !p.sk ? A.i - 1 : A.i); }
 function next() { const j = nextIndex(); A.from = []; if (A.rest) A.rest.live = false; if (j >= 0) return openEx(j); if (!A.free) return finish(); A.view = 'list'; save('now'); root('today', { s: 'all', p: { for: 'add' } }); }
 function finish() {
   freeAwake(); const w = A.w, off = A.off, free = A.free; w.ex = w.ex.filter(e => e.sets.length);
   if (!w.ex.length) { A = null; save('now'); home(); return note('Nothing was logged, so nothing was saved.'); }
-  const before = trophies().got.length; w.t1 = Date.now(); for (const e of w.ex) for (const k of ['cur', 'ask', 'min', 'max', 'rest', 'sk', 'lo', 'hi', 'ss']) delete e[k]; if (free || !w.name) w.name = nameOf(w);
+  const before = trophies().got.length; w.t1 = Date.now(); for (const e of w.ex) for (const k of ['cur', 'ask', 'min', 'max', 'n', 'rest', 'sk', 'lo', 'hi', 'ss']) delete e[k]; if (free || !w.name) w.name = nameOf(w);
   W.push(w); A = null; if (w.day !== undefined && S.plan && S.plan.id === w.pid) S.pos = (w.day + 1) % S.plan.days.length; S.firstAt = S.firstAt || w.t0; save();
   const got = trophies().got.slice(before), n = w.ex.reduce((a, e) => a + e.sets.length, 0), len = (w.t1 - w.t0) / 1000;
-  fin = { id: w.id, got: ORDER.flatMap(k => got.filter(g => g.name === k).slice(-1)), odd: len < 45 * n || len > 3 * 3600, off }; root('finished');
+  fin = { id: w.id, got: ORDER.flatMap(k => got.filter(g => g.name === k).slice(-1)), odd: len < 45 * n || len > 3 * 3600, off }; fin.flash = fin.got.length > 0; fin.at = Date.now(); root('finished');
 }
 function nameOf(w) { const c = {}; w.ex.forEach(e => { const m = group(X(e.x).mu); if (m) c[m] = (c[m] || 0) + 1; }); const t = Object.keys(c).sort((a, b) => c[b] - c[a]).slice(0, 2); return t.length ? t[0] + (t[1] ? ' and ' + t[1].toLowerCase() : '') : 'Workout'; }
 
@@ -377,14 +397,15 @@ function disc(which, e, x, solo) {
 }
 /* the sets already logged, one line each. ed: the one open for changing; nothing is kept until Save */
 let ed = null;
-function setRows(e, x, start = -1) {
+function setRows(e, x, start = -1, plan) {      // plan: also the sets to come. The next one carries the rest clock
   let n = 0; const unit = x.k === 's' ? 'seconds' : x.k === 'm' ? 'minutes' : 'reps', open = ed && ed.e === e, out = e.sets.map((s, j) => {
     const name = s.d ? 'Drop' : `Set ${++n}`, on = open && ed.j === j; if (j < start) return '';
     const f = (k, label, u) => `<label class="v"><input id="e${k}" data-e="${k}" inputmode="${k === 'w' ? 'decimal' : 'numeric'}" enterkeyhint="done" autocomplete="off" maxlength="6" aria-label="${name}, ${label}" value="${esc(ed[k])}">${u}</label>`;
     const b = (k, t) => `<button class="v" data-a="edit" data-v="${j}|${k}" aria-label="${name}, ${t}. Tap to change">${t}</button>`;
     return `<div class="sr${on ? ' ed' : ''}">${TICK(true, 18)}<span>${name}</span>${noLoad(x) ? '' : on ? f('w', `weight in ${e.u}`, e.u + (s.w < 0 || x.k === 'a' ? ' help' : '')) : b('w', wtxt(x, s.w, e.u) || (canAdd(x) ? `+0 ${e.u}` : 'No weight'))}${on ? f('r', unit, unit) : b('r', rtxt(x, s.r))}${!open && start < 0 && j === e.sets.length - 1 ? `<button class="lnk un" data-a="undo" aria-label="Undo ${name}">Undo</button>` : ''}</div>`;
   }).join('');
-  return out && `<div class="sets" role="group" aria-label="Sets you logged">${out}</div>`;
+  const last = Math.max(n + 1, need(e)), todo = plan ? Array.from({ length: last - n }, (_, i) => `<div class="sn ${i ? '' : 'nx'}"><span>Set ${n + 1 + i}</span><em>${i ? 'To come' : resting() && S.set.timer && !elsewhere() ? 'Rest <b id="clock"></b>' : 'Now'}</em></div>`).join('') : '';
+  return (out || todo) && `<div class="sets" role="group" aria-label="${plan ? 'Your sets' : 'Sets you logged'}">${out}${todo}</div>`;
 }
 const edBar = () => btn('edsave', 'Save change', 'steel big') + quiet(lnk('edcancel', 'Cancel'));
 const askLine = (q, ...b) => `<div class="ask"><span>${esc(q)}</span><i>${b.join('')}</i></div>`;
@@ -411,7 +432,7 @@ const EXP = [['new', 'New', 'Less than 6 months'], ['while', 'A while', '6 month
 function lately() { const l = alive(), end = l.reduce((a, w) => Math.max(a, w.t0), 0) - 365 * DAY, c = {}; for (const w of l) if (w.t0 >= end) for (const e of w.ex) if (real(e).length) c[e.x] = (c[e.x] || 0) + 1; for (const k in c) if (c[k] < 3) delete c[k]; return c; }      // done 3 or more times in the last year of training
 const makeDays = (days, exp, len, kind) => { const have = kit(); return Maker.make({ days, exp, len, kind, have, list: [...LIST, ...S.custom], can: x => canUse(x, have), fam: lately(), secs: secsOf, base: BASE }); };
 const dayRows = l => l.map(d => `<div class="row"><span>${esc(d.name)}<small>${plural(d.ex.length, 'exercise')}, about ${minutesOf(d)} minutes</small><small>${d.ex.map(e => esc(X(e.x).n)).join(', ')}</small></span></div>`).join('');
-function adopt(plan, days, sure) { if (S.plan && !sure) return go('replace', { plan, days }); S.plan = plan; if (plan.own) S.draft = null; S.pos = 0; S.easy = 0; if (days) S.setup.days = days; save('state'); home(); }      // never replaces a plan without asking
+function adopt(plan, days, sure) { if (S.plan && !sure) return go('replace', { plan, days }); plan.fix = 1; S.plan = plan; if (plan.own) S.draft = null; S.pos = 0; S.easy = 0; if (days) S.setup.days = days; save('state'); home(); }      // never replaces a plan without asking
 const restOpts = [30, 45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300, 360].map(s => [s, mins(s)]);
 const sw = (a, label, on, sub) => `<button class="row ${on ? 'on' : ''}" role="switch" aria-checked="${!!on}" data-a="toggle" data-v="${a}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><i class="sw"><i></i></i></button>`;
 const setrow = (label, control, sub) => `<div class="row"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${control}</div>`;
@@ -454,11 +475,13 @@ const SCREEN = {
   },
   todays: p => { const i = p.i ?? weekOrder()[0], d = S.plan.days[i], t = weekDone().get(i); return small(d.name, para(`${plural(d.ex.length, 'exercise')}, about ${minutesOf(d)} minutes${t ? `. Done ${onDay(t)}` : ''}.`) + d.ex.map((e, j) => `<div class="${brk(d.ex, j)}">${row('how', X(e.x).n, { x: e.x, v: e.x, sub: lineTxt(e) })}</div>`).join('') + GROW + `<div class="stick">${para(A ? 'Another workout is still open. Finish that one first.' : t ? 'Ready to do it again?' : 'Ready?')}${A ? btn('keep', 'Keep going') : btn('work', 'Start workout', 'hot', i)}</div>`); },
   ex: () => {
-    const e = curE(), x = X(e.x), c = e.cur, few = alive().length < 3, one = c.first || same(c), mate = e.ss && A.w.ex[A.i + 1], sets = setRows(e, x), away = awayFrom(), on = ed && ed.e === e;
-    return `<div class="scr c dim${sets ? ' has' : ''}">${away ? `<button class="lnk back away" data-a="goback">Back to ${esc(away)}${away === 'rest' && S.set.timer ? ' <b id="clock"></b>' : ''}</button>` : ''}<p class="over">${A.free ? '' : `Exercise ${A.i + 1} of ${A.w.ex.length} · `}Set ${real(e).length + 1}</p><h2>${esc(x.n)}</h2>${mate ? `<p class="over">Then straight to ${esc(X(mate.x).n)}</p>` : ''}${sets}<div class="discs ${one ? 'solo' : ''}">${c.first ? disc('new', e, x) : one ? disc('old', e, x, true) : disc('old', e, x) + disc('nu', e, x) + TICK(true, 40, 'pick ' + (c.sel === 'old' ? 'po' : 'pn'))}<button class="xp" data-a="how" data-v="${esc(x.id)}" aria-label="How to do it">${thumb(x.id, '', true)}</button></div>${canAdd(x) ? bySel('data-by="now"', S.by[e.x], c.w) : ''}${c.first ? `<p class="why">${esc(firstLine(x, c))}</p>` : ''}${quietLine(e, x) || (!c.first && few && !sets ? `<p class="why">${one ? 'Lift' : 'Tap a circle, lift'}, then tap Done.<br>More or fewer reps? Tap the number.</p>` : '')}${GROW}${on ? edBar() : btn('done', 'Done', 'steel big') + quiet(lnk('go', 'Whole workout', 'whole'), lnk('go', 'More options', 'more', 'dd'))}</div>`;
+    const e = curE(), x = X(e.x), c = e.cur, few = alive().length < 3, one = c.first || same(c), mate = e.ss && A.w.ex[A.i + 1], sets = setRows(e, x, -1, true), away = awayFrom(), wait = resting() && S.set.timer, on = ed && ed.e === e, rg = range(e.x, e);
+    return `<div class="scr c dim has${e.sets.length ? '' : ' none'}">${away ? `<button class="lnk back away" data-a="goback">Back to ${esc(away)}${away === 'rest' && S.set.timer ? ' <b id="clock"></b>' : ''}</button>` : ''}<p class="over cnt">${A.free ? '' : `Exercise ${A.i + 1} of ${A.w.ex.length}`}</p><h2>${esc(x.n)}</h2><div class="aim"><button class="lnk dd" data-a="go" data-v="setcount" aria-label="${setOf(e)}. Tap to change how many">${setOf(e)}</button>${x.k === 'm' ? '' : `<button class="lnk dd" data-a="aim" aria-label="Target ${rangeTxt(x, rg)}. Tap to change">${x.k === 's' ? `Hold ${loHi(rg)} sec` : `Target ${rangeTxt(x, rg)}`}</button>`}</div>${mate ? `<p class="over">Then straight to ${esc(X(mate.x).n)}</p>` : ''}${sets}<div class="discs ${one ? 'solo' : ''}">${c.first ? disc('new', e, x) : one ? disc('old', e, x, true) : disc('old', e, x) + disc('nu', e, x) + TICK(true, 40, 'pick ' + (c.sel === 'old' ? 'po' : 'pn'))}<button class="xp" data-a="how" data-v="${esc(x.id)}" aria-label="How to do it">${thumb(x.id, '', true)}</button></div>${canAdd(x) ? bySel('data-by="now"', S.by[e.x], c.w) : ''}${c.first ? `<p class="why">${esc(firstLine(x, c))}</p>` : ''}${quietLine(e, x) || (!c.first && few && !e.sets.length ? `<p class="why">${one ? 'Lift' : 'Tap a circle, lift'}, then tap Done.<br>More or fewer reps? Tap the number.</p>` : one && !c.first && !e.sets.length && e.tg.k === 'harder' ? `<p class="why">${canAdd(x) ? 'Target reached. Ready for more? Tap the number to add weight.' : 'Target reached. Ready for a harder one? Tap More options, then Swap exercise.'}</p>` : '')}${GROW}${on ? edBar() : btn('done', 'Done', 'steel big') + quiet(lnk('go', 'Whole workout', 'whole'), lnk('go', 'More options', 'more', 'dd'))}</div>`;
   },
+  setcount: () => { const e = curE(), lo = fewest(), hi = Math.min(10, Math.max(6, lo + 1)), g = linked(A.i); return small('How many sets?', para(`${g.map(q => X(q.x).n).join(' and ')}. For this workout only. Your plan stays the same.`) + `<div class="nums">${Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).map(n => `<button data-a="setn" data-v="${n}" class="${n === (e.n || (e.min === e.max ? e.min : 0)) ? 'on' : ''}" aria-pressed="${n === (e.n || (e.min === e.max ? e.min : 0))}" aria-label="${plural(n, 'set')}">${n}</button>`).join('')}</div>` + (real(e).length ? para(`You have logged ${plural(real(e).length, 'set')}. Logged sets always stay.`) : '')); },
+  aim: p => { const x = X(curE().x), u = x.k === 's' ? 'seconds' : 'reps', all = x.k === 's' ? [5, 10, 15, 20, 30, 45, 60, 90, 120, 180] : Array.from({ length: 20 }, (_, i) => i + 1), l = [...new Set([...all, p.lo, p.hi])].sort((a, b) => a - b), s = (k, t) => setrow(t, `<select data-g="${k}" aria-label="${t}, ${u}">${l.map(v => `<option value="${v}" ${v === p[k] ? 'selected' : ''}>${v}</option>`).join('')}</select>`); return small(x.k === 's' ? 'Seconds to aim for' : 'Reps to aim for', para(`${x.n}. We remember this for every workout, and your suggestions follow it.`) + s('lo', 'From') + s('hi', 'To') + para('Want one number? Pick it in both.') + GROW + btn('aimsave', `Aim for ${loHi(p)} ${p.hi === 1 ? 'rep' : u}`, 'steel')); },
   rest: () => {
-    const e = curE(), x = X(e.x), p = A.i > 0 && A.w.ex[A.i - 1], pair = p && p.ss && !p.sk, light = e.easy || (e.tg && /^away(8|26)/.test(e.tg.k)), left = real(e).length < (light ? 1 : e.min) || (pair && real(p).length < (p.easy ? 1 : p.min)), c = e.cur.nu;
+    const e = curE(), x = X(e.x), p = A.i > 0 && A.w.ex[A.i - 1], pair = p && p.ss && !p.sk, left = more(e) || (pair && more(p)), c = e.cur.nu;
     const a = btn('again', `Another set${pair || !c || same(e.cur) ? '' : `<span>${esc(st(x, c.w, c.r, e.u))}</span>`}`, left ? 'steel big' : 'ghost'), b = btn('next', nextWord(), left ? 'ghost' : 'steel big');
     const clock = S.set.timer ? `<div class="rest"><svg width="268" height="268" viewBox="0 0 268 268" aria-hidden="true"><circle cx="134" cy="134" r="125" fill="none" stroke="#3D474E" stroke-width="14"/><circle id="ringp" cx="134" cy="134" r="125" fill="none" stroke="#A9B5BC" stroke-width="14" stroke-linecap="round" stroke-dasharray="785.4 785.4" transform="rotate(-90 134 134)"/></svg><div><h2 id="resth">Rest</h2><b id="clock"></b></div></div>` : '<div class="mid"><h2>Rest</h2><p class="lead">Ready when you are.</p></div>';
     return `<div class="scr c dim">${clock}${GROW}${e.sets.length ? setRows(e, x, e.sets.length - 1) : ''}${ed && ed.e === e ? edBar() : (left ? a + b : b + a) + quiet(lnk('go', 'Whole workout', 'whole'), lnk('go', 'More', 'restmore'))}</div>`;
@@ -466,7 +489,7 @@ const SCREEN = {
   restq: () => small('Anything in your way?', (S.set.timer ? '<p>Your rest keeps counting down: <b id="clock"></b></p>' : '') + GROW + btn('restok', 'All good', 'steel') + quiet(lnk('restoff', "Something's off")), { back: 'restok', backWord: 'Skip' }),
   restmore: () => small('Rest', (S.set.timer ? row('plus30', 'Add 30 seconds', { go: false }) : '') + row('undo', 'Undo last set', { go: false }) + (X(curE().x).k === 'w' ? row('go', 'Drop set', { v: 'drop' }) : '')),
   drop: () => { const e = curE(), d = A.drop || (A.drop = dropStart(e)); return small('Drop set', setrow('Weight', `<input class="fld" id="dw" data-d="w" inputmode="decimal" value="${d.w ? nf(d.w) : ''}" aria-label="Weight in ${e.u}">`, e.u) + setrow('Reps', `<input class="fld" id="dr" data-d="r" inputmode="numeric" value="${d.r ?? ''}" placeholder="Tap to add" aria-label="Reps">`) + para('Straight after your set, no rest. It does not change your suggestions.') + GROW + btn('dropdone', 'Done', 'steel')); },
-  more: () => { const e = curE(); return small(X(e.x).n, row('go', 'Swap exercise', { v: 'swap' }) + row('skip', 'Skip') + row('how', 'How to do it', { v: e.x }) + (same(e.cur) ? '' : row('go', 'Why this weight?', { v: 'why' })) + (S.set.warm ? row('go', 'Warm-up', { v: 'warm' }) : '') + row('go', 'Whole workout', { v: 'whole' }) + row('report', 'Report a bug or idea')); },
+  more: () => { const e = curE(); return small(X(e.x).n, (resting() && S.set.timer ? row('plus30', 'Add 30 seconds rest', { go: false }) : '') + (e.sets.length && X(e.x).k === 'w' ? row('go', 'Drop set', { v: 'drop' }) : '') + row('go', 'Swap exercise', { v: 'swap' }) + row('skip', 'Skip') + row('how', 'How to do it', { v: e.x }) + (same(e.cur) ? '' : row('go', 'Why this weight?', { v: 'why' })) + (S.set.warm ? row('go', 'Warm-up', { v: 'warm' }) : '') + row('go', 'Whole workout', { v: 'whole' }) + row('report', 'Report a bug or idea')); },
   how: p => { const x = X(p.x), h = x.how ? x.how.split('|') : []; return small('How to do it', para(x.n) + bigPic(x) + (h.length > 1 ? `<div class="help"><ol>${h.map(s => `<li>${esc(s)}</li>`).join('')}</ol></div>` : para(h.length ? h[0] : 'We have no steps for this one yet. Ask at your gym if you are not sure.')) + (x.sub ? para(`Works: ${x.sub}.`) : '')); },
   why: () => { const [t, b] = why(curE()); return small(t, para(b) + para('It is an estimate. You always decide.')); },
   warm: () => { const l = warmups(curE()); return small('Warm-up', l.map(q => `<div class="row"><span>${esc(q[0])}</span><em>${q[1]}</em></div>`).join('') + para(l.note)); },
@@ -474,6 +497,7 @@ const SCREEN = {
   whole: () => small('Whole workout', A.w.ex.map((e, i) => { const now = i === A.i, did = !now && !!real(e).length; return `<div class="${brk(A.w.ex, i)}"><button class="row go ex ${now ? 'now' : did || e.sk ? 'did' : ''}" data-a="jump" data-v="${i}"${now ? ' aria-current="step"' : ''}>${thumb(e.x, did ? TICK(true, 22) : '')}<span>${esc(X(e.x).n)}<small>${now ? 'Now' : did ? 'Done' : e.sk ? 'Skipped' : 'To come: ' + esc(lineTxt(e))}</small></span></button>${e.sets.length ? `<div>${setButtons(A.w, i, 'now')}</div>` : ''}</div>`; }).join('') + para('Tap an exercise to go to it. Tap a set to change it.') + GROW + btn('keepgoing', 'Keep going', 'steel') + quiet(lnk('leave', 'Leave for now')), { noback: true }),
   skipped: () => small('Skipped', para("It won't count against you.") + GROW + btn('next', nextWord(), 'steel') + (nextIndex() < 0 ? '' : quiet(lnk('skiprest', 'Skip the rest'))), { noback: true }),
   finished: () => {
+    if (fin.flash) { const l = fin.got, big = l.length === 1; return `<div class="show" data-a="shown"><h2>${big ? 'New trophy' : `${l.length} new trophies`}</h2><div class="won3 ${big ? 'one' : ''}">${l.map((g, i) => `<div class="tro" style="--i:${i}"><div class="glow">${'<i></i>'.repeat(12)}<div class="shine">${medal(g.name, big ? 210 : l.length < 5 ? 124 : 88)}</div></div><b>${esc(TRONAME[g.name])}</b><span>${esc(big ? troLine(g) : troShort(g))}</span></div>`).join('')}</div><button class="lnk" data-a="shown">Tap anywhere to continue</button></div>`; }
     const w = W.find(q => q.id === fin.id), g = fin.got[0], gl = goal(), pend = w.ex.find(e => e.odd === 'ask'), up = betterThanLast(w);
     const q = fin.odd && w.use === undefined ? askLine('Use this one for suggestions?', lnk('useyes', 'Yes'), lnk('useno', 'No')) : pend ? askLine(`${X(pend.x).n} was very different. Different machine or gym?`, lnk('oddyes', 'Yes', w.id), lnk('oddno', 'No', w.id)) : S.easy < Date.now() && downNow() ? '<p class="why">Fancy an easy week? One light set of each. Your targets will wait. Tap Plans, then Take an easy week.</p>' : '';
     return `<div class="scr c"><h2 class="top">Well done</h2><p class="lead">That's workout number ${alive().length}.</p>${g ? `<div class="medal">${medal(g.name, 180)}</div><p class="cheer won"><span>New trophy</span><b>${esc(TRONAME[g.name])}</b><small class="was">${esc(g.name)}</small>${esc(troLine(g))}${fin.got.length > 1 ? `<span>and ${fin.got.length - 1} more</span>` : ''}</p>` : `<div class="dial">${ring(w.ex.length, w.ex.length, 'done1')}</div><p class="cheer">${up ? `You lifted more than last time on ${plural(up, 'exercise')}.` : "You showed up. That's what builds it."}</p>`}${gl ? `<p class="lead">${weekDays().length} of ${gl} workouts done this week</p>` : ''}${q}${GROW}${btn('finishok', 'Finish')}${quiet(w.sick ? '<span class="why">Left out of your suggestions. Rest well.</span>' : lnk('sick', 'Sick or slept badly?'))}</div>`;
@@ -494,7 +518,7 @@ const SCREEN = {
   edit: p => { const d = target(p); return small(p.own ? 'Build my own' : 'Change this plan', setrow('Name', `<input class="fld wide" data-n="plan" maxlength="40" value="${esc(d.name)}" aria-label="Plan name">`) + d.days.map((q, i) => row('eday', q.name, { v: i, sub: plural(q.ex.length, 'exercise') })).join('') + row('addday', 'Add a workout') + GROW + btn('saveplan', 'Save this plan')); },
   editday: p => { const d = target(p).days[p.i]; return small(d.name, setrow('Name', `<input class="fld wide" data-n="day" maxlength="40" value="${esc(d.name)}" aria-label="Workout name">`) + d.ex.map((e, j) => `<div class="${brk(d.ex, j)}">${row('eex', X(e.x).n, { x: e.x, v: j, sub: lineTxt(e) })}</div>`).join('') + row('addex', 'Add an exercise') + quiet(lnk('rmday', 'Remove this workout'))); },
   editex: p => {
-    const d = target(p).days[p.i], e = d.ex[p.j], x = X(e.x), so = [['1-1', '1'], ['1-2', '1 or 2'], ['2-2', '2'], ['2-3', '2 or 3'], ['3-3', '3'], ['3-4', '3 or 4'], ['4-4', '4'], ['5-5', '5']], sv = `${e.min}-${e.max}`; if (!so.some(o => o[0] === sv)) so.push([sv, `${e.min} to ${e.max}`]);
+    const d = target(p).days[p.i], e = d.ex[p.j], x = X(e.x), so = [2, 3, 4, 5, 6].map(n => [`${n}-${n}`, String(n)]), sv = `${e.min}-${e.max}`; if (!so.some(o => o[0] === sv)) so.push([sv, `${e.min} to ${e.max}`]);
     return small(x.n, setrow('Sets', sel('sets', sv, so, 'Sets')) + rangeRow(e.x, range(e.x, e), x, 'Reps') + setrow('Rest', sel('exrest', e.rest || 0, [[0, `Usual, ${mins(S.set[size(x)])}`], ...restOpts], 'Rest')) + (p.j ? row('mvup', 'Move up', { go: false }) : '') + (p.j < d.ex.length - 1 ? row('mvdown', 'Move down', { go: false }) + row('superset', 'Superset with the next one', { go: false, pressed: !!e.ss }) : '') + quiet(lnk('rmex', 'Remove')));
   },
   progress: () => {
@@ -601,14 +625,14 @@ function cleanW(w) {
   const o = { id: w.id, t0: w.t0, name: s0(w.name), g: okId(w.g) ? w.g : 'g1', ex: w.ex.filter(e => e && okId(e.x) && Array.isArray(e.sets)).map(cleanE) };
   for (const k of ['t1', 'day', 'del']) if (Number.isFinite(w[k])) o[k] = w[k]; if (okId(w.pid)) o.pid = w.pid; if (w.src) o.src = s0(w.src, 200); if (w.sick) o.sick = true; if (typeof w.use === 'boolean') o.use = w.use; return o;
 }
-const cleanEx = e => { const o = { x: e.x, min: clamp(n0(e.min, 1), 1, 10), max: clamp(n0(e.max, 1), 1, 10) }; if (e.lo && e.hi) { o.lo = n0(e.lo, 8); o.hi = n0(e.hi, 12); } if (e.rest) o.rest = n0(e.rest, 120); if (e.ss) o.ss = true; return o; };
-const cleanPlan = p => p && okId(p.id) && Array.isArray(p.days) && (p.days.length || p.own) ? { id: p.id, name: s0(p.name, 40), title: s0(p.title, 40), own: !!p.own, days: p.days.map(d => ({ name: s0(d.name, 40), short: s0(d.short, 14), mins: n0(d.mins) || undefined, ex: (d.ex || []).filter(e => e && okId(e.x)).map(cleanEx) })) } : null;
+const cleanEx = e => { const o = { x: e.x, min: clamp(n0(e.min, 3), 1, 10), max: clamp(n0(e.max, 3), 1, 10) }; if (e.lo && e.hi) { o.lo = n0(e.lo, 8); o.hi = n0(e.hi, 12); } if (e.rest) o.rest = n0(e.rest, 120); if (e.ss) o.ss = true; return o; };
+const cleanPlan = p => p && okId(p.id) && Array.isArray(p.days) && (p.days.length || p.own) ? { id: p.id, name: s0(p.name, 40), title: s0(p.title, 40), own: !!p.own, fix: p.fix ? 1 : undefined, days: p.days.map(d => ({ name: s0(d.name, 40), short: s0(d.short, 14), mins: n0(d.mins) || undefined, ex: (d.ex || []).filter(e => e && okId(e.x)).map(cleanEx) })) } : null;
 const okKey = k => /^[\w*-]{1,40}\|[\w-]{1,60}(\|\d+)?$/.test(k), each = o => o && typeof o === 'object' ? Object.entries(o) : [], many = a => Array.isArray(a) ? a : [];
 function fromCopy(o) {
   const s = o.state, d = DEF(), empty = !W.length, had = new Set(W.map(w => w.id)), src = new Set(W.map(w => w.src).filter(Boolean)), add = o.log.map(cleanW).filter(w => w && !had.has(w.id) && !(w.src && src.has(w.src))), su = s.setup || {}, se = s.set || {};
-  const N = { setup: { place: ['Gym', 'Home', 'Both'].includes(su.place) ? su.place : 'Gym', equip: Array.isArray(su.equip) ? su.equip.filter(e => KIT.some(k => k[0] === e)) : null, days: clamp(n0(su.days, 3), 2, 5), exp: EXP.some(e => e[0] === su.exp) ? su.exp : null, len: LEN.some(l => l[0] === su.len) ? su.len : null, kind: KINDS.some(k => k[0] === su.kind) ? su.kind : null, done: !!su.done }, set: { ...d.set }, plan: cleanPlan(s.plan), draft: cleanPlan(s.draft), pos: n0(s.pos), easy: n0(s.easy), ranges: {}, cur: {}, by: {}, hideSafety: !!s.hideSafety };
+  const N = { setup: { place: ['Gym', 'Home', 'Both'].includes(su.place) ? su.place : 'Gym', equip: Array.isArray(su.equip) ? su.equip.filter(e => KIT.some(k => k[0] === e)) : null, days: clamp(n0(su.days, 3), 2, 5), exp: EXP.some(e => e[0] === su.exp) ? su.exp : null, len: LEN.some(l => l[0] === su.len) ? su.len : null, kind: KINDS.some(k => k[0] === su.kind) ? su.kind : null, done: !!su.done }, set: { ...d.set }, plan: cleanPlan(s.plan), draft: cleanPlan(s.draft), pos: n0(s.pos), easy: n0(s.easy), ranges: {}, aim: {}, cur: {}, by: {}, hideSafety: !!s.hideSafety };
   for (const k in d.set) if (typeof se[k] === typeof d.set[k]) N.set[k] = se[k]; N.set.unit = unit0(se.unit); for (const k of ['barbell', 'dumbbell', 'machine']) if (!(N.set[k] > 0)) N.set[k] = d.set[k]; for (const k of ['big', 'medium', 'small']) N.set[k] = clamp(n0(N.set[k], 120), 10, 900); N.set.drop = clamp(n0(N.set.drop, 20), 5, 80);
-  for (const [k, v] of each(s.ranges)) if (okId(k) && Array.isArray(v) && v[0] > 0 && v[1] >= v[0]) N.ranges[k] = [n0(v[0], 8), n0(v[1], 12)];
+  for (const [k, v] of each(s.ranges)) if (okId(k) && Array.isArray(v) && v[0] > 0 && v[1] >= v[0]) { N.ranges[k] = [n0(v[0], 8), n0(v[1], 12)]; const t = s.aim && s.aim[k]; if (Number.isFinite(t) && t > 0) N.aim[k] = Math.min(t, Date.now()); }
   for (const [k, v] of each(s.cur)) if (okKey(k)) N.cur[k] = n0(v); for (const [k, v] of each(s.by)) if (okId(k) && okBy(v)) N.by[k] = v; for (const k of ['savedAt', 'firstAt']) if (Number.isFinite(s[k])) N[k] = s[k];
   for (const c of many(s.custom)) if (c && okId(c.id) && !S.custom.some(q => q.id === c.id) && !BYID.has(c.id)) S.custom.push({ id: c.id, n: s0(c.n, 60) || 'Exercise', eq: s0(c.eq, 30), mu: s0(c.mu, 30), sub: s0(c.sub), lo: clamp(n0(c.lo, 8), 1, 600), hi: clamp(n0(c.hi, 12), 1, 600), k: c.k === 'a' || WHAT.some(w => w[0] === c.k) ? c.k : 'w', f: n0(c.f) & 15, how: '' });
   for (const [k, v] of each(s.mach)) if (okKey(k) && v) { const m = S.mach[k] = S.mach[k] || {}; if (Array.isArray(v.list)) m.list = [...new Set([...(m.list || []), ...v.list.filter(q => q > 0 && q < 5000)])].sort((a, b) => a - b); if (v.u && !m.u) m.u = unit0(v.u); }
@@ -617,7 +641,7 @@ function fromCopy(o) {
   W.push(...add); const fresh = empty && !S.plan; imp = { copy: true, old: !s.tidy, N, n: add.filter(w => !w.del).length, tro: trophies().got.length, plan: fresh ? null : { name: N.plan && N.plan.name }, usePlan: true };
   if (fresh) applyCopy(); if (!s.tidy) tidy(); save();
 }
-function applyCopy() { Object.assign(S, copyOf(imp.N)); S.pos = S.plan ? S.pos % S.plan.days.length : 0; if (imp.old) tidy(); }
+function applyCopy() { Object.assign(S, copyOf(imp.N)); fixPlan(S.plan); fixPlan(S.draft); S.pos = S.plan ? S.pos % S.plan.days.length : 0; if (imp.old) tidy(); }
 const EQT = { machine: 'Machine', cable: 'Cable', barbell: 'Barbell', dumbbell: 'Dumbbells', bodyweight: 'Bodyweight', kettlebell: 'Kettlebells', 'smith machine': 'Smith machine', smith: 'Smith machine', 'ez bar': 'EZ bar', 'trap bar': 'Trap bar', 'hex bar': 'Trap bar', band: 'Resistance bands', 'resistance band': 'Resistance bands', plate: 'Plates', 'weight plate': 'Plates', ring: 'Rings' };
 const TWIN = { crunches: 'crunch', flies: 'fly', flyes: 'fly', flye: 'fly', flys: 'fly', calves: 'calf', pullup: 'pull up', pullups: 'pull up', chinup: 'chin up', chinups: 'chin up', pushup: 'push up', pushups: 'push up' }, DULL = 'with the on a of and machine cable barbell dumbbell dumbbells bodyweight smith kettlebell kettlebells ez bar'.split(' ');
 const tokens = s => norm(s).split(' ').filter(w => w && !DULL.includes(w)).map(w => TWIN[w] || (/ss$/.test(w) ? w : w.replace(/s$/, ''))).join(' ').split(' ').filter(Boolean).sort().join(' ');
@@ -682,7 +706,7 @@ function fromExport(text) {
   const dayOf = p => p.find(s => /^Day \d+$/.test(s)), inPlan = out.map(q => ({ q, p: q.title.split(' · ') })).filter(z => z.p.length >= 3 && dayOf(z.p) && z.q.ids && z.q.ids.length), lastP = inPlan[inPlan.length - 1]; let plan = null;      // the last plan in the file: the latest version of each day
   if (lastP && !S.plan && out[out.length - 1].t - lastP.q.t < 60 * DAY) {
     const nm = z => z.p[z.p.length - 1], dn = z => +dayOf(z.p).slice(4), days = new Map(); for (const z of inPlan) if (nm(z) === nm(lastP)) days.set(dn(z), z); const ks = [...days.keys()].sort((a, b) => a - b);
-    plan = { id: 'mine-' + uid(), name: nm(lastP).slice(0, 40), title: '', own: false, nums: ks, next: (ks.indexOf(dn(lastP)) + 1) % ks.length, days: ks.map(k => { const z = days.get(k); return { name: z.p[0].slice(0, 40), short: z.p[0].split(' ')[0].slice(0, 10), ex: z.q.ids.map(i => ({ x: i[0], min: Math.min(i[1], 5), max: Math.min(i[1], 5) })) }; }) };
+    plan = { id: 'mine-' + uid(), name: nm(lastP).slice(0, 40), title: '', own: false, nums: ks, next: (ks.indexOf(dn(lastP)) + 1) % ks.length, days: ks.map(k => { const z = days.get(k); return { name: z.p[0].slice(0, 40), short: z.p[0].split(' ')[0].slice(0, 10), ex: z.q.ids.map(i => ({ x: i[0], min: clamp(i[1], 2, 5), max: clamp(i[1], 2, 5) })) }; }) };
   }
   if (plan) for (const z of inPlan) if (z.q.w && z.p[z.p.length - 1] === lastP.p[lastP.p.length - 1]) { const i = plan.nums.indexOf(+dayOf(z.p).slice(4)); if (i >= 0) { z.q.w.pid = plan.id; z.q.w.day = i; } }
   if (plan) delete plan.nums; if (!S.setup.done) { const kg = added.flatMap(w => w.ex).filter(e => e.u === 'kg').length; setUnit(kg * 2 > added.reduce((a, w) => a + w.ex.length, 0) ? 'kg' : 'lb'); }
@@ -697,8 +721,8 @@ function setUnit(u) { const s = S.set; if (u === s.unit) return; for (const k of
 const refresh = () => { if (A) for (const e of A.w.ex) if (!real(e).length && e.cur) prep(e); };
 const pickFor = {
   add: id => { if (!A) startWork(null); let i = A.w.ex.findIndex(e => e.x === id); if (i < 0) i = A.w.ex.push(newEntry(id)) - 1; openEx(i); },
-  swap: id => { const e = curE(), j = A.w.ex.findIndex(q => q.x === id); if (j >= 0) return j === A.i ? openEx(j, true) : jump(j); const n = newEntry(id, { min: e.min, max: e.max, ss: e.ss }); if (real(e).length) { e.ss = undefined; for (const q of [...from(), A.rest || {}]) if (q.i > A.i) q.i++; A.w.ex.splice(A.i + 1, 0, n); openEx(A.i + 1); } else { A.w.ex[A.i] = n; openEx(A.i); } },
-  plan: (id, p) => { const d = target(p).days[p.i]; d.ex.push({ x: id, min: 1, max: 2 }); delete d.mins; save('state'); back(); },
+  swap: id => { const e = curE(), j = A.w.ex.findIndex(q => q.x === id); if (j >= 0) return j === A.i ? openEx(j, true) : jump(j); const n = newEntry(id, { min: e.min, max: e.max, ss: e.ss }); if (e.n) n.n = e.n; if (real(e).length) { e.ss = undefined; for (const q of [...from(), A.rest || {}]) if (q.i > A.i) q.i++; A.w.ex.splice(A.i + 1, 0, n); openEx(A.i + 1); } else { A.w.ex[A.i] = n; openEx(A.i); } },
+  plan: (id, p) => { const d = target(p).days[p.i]; d.ex.push({ x: id, min: 3, max: 3 }); delete d.mins; save('state'); back(); },
   past: (id, p) => { const w = W.find(q => q.id === p.id); let i = w.ex.findIndex(e => e.x === id); if (i < 0) i = w.ex.push({ x: id, m: curM(id), u: unitOf(mkey(id, w.g, curM(id))), sets: [] }) - 1; save('log'); stack.pop(); go('editset', { wid: w.id, i, j: -1 }); }
 };
 function afterEdit(w, e, p) { touched(w, e, p.i); if (p.wid !== 'now') { if (w.ex.some(q => q.sets.length)) { if (w.fresh) { delete w.fresh; w.t1 = w.t0; } } else w.fresh = true; save('log'); } back(); }
@@ -727,6 +751,13 @@ const ACT = {
   dropdone: () => { const d = A.drop; if (!(d.w > 0)) return note('Add the weight first.'); if (!(d.r > 0)) return note('Add the reps first.'); curE().sets.push({ w: d.w, r: Math.round(d.r), t: Date.now(), d: 1 }); A.drop = null; startRest(false); },
   swapall: () => go('all', { for: 'swap' }), pickx: v => pickFor[P().for || 'swap'](v, P()), listback: () => { if (!A.w.ex.some(e => e.sets.length)) A = null; else { A.left = true; A.view = 'list'; } save('now'); freeAwake(); home(); }, newx: () => go('own', { name: P().q || '' }),
   ownsave: () => { const n = $('#on').value.trim(); if (!n) return note('Give it a name first.'); const k = $('#ow').value, mu = $('#om').value, eq = $('#oe').value, sm = ['Biceps', 'Triceps', 'Forearms', 'Calves', 'Abs', 'Neck'].includes(mu), [lo, hi] = k === 's' ? [20, 60] : k === 'm' ? [10, 30] : sm ? [10, 15] : [8, 12]; S.custom.push({ id: 'my-' + uid(), n, eq, mu, sub: mu.toLowerCase(), lo, hi, k, f: eq === 'Dumbbells' && k === 'w' ? 2 : 0, how: '' }); save('state'); stack.pop(); P().q = n; render(true); },
+  setn: v => setCount(+v), aim: () => { const e = curE(); go('aim', range(e.x, e)); },
+  aimsave: () => {
+    const p = P(), e = curE(), x = X(e.x), was = range(e.x, e), c = e.cur; if (setAim(e.x, p.lo, p.hi, was)) { save('state'); reprep(e);
+      if (c && c.first && e.cur.first) { e.cur.w = c.w; if (x.k !== 's' && c.r !== Math.floor((was.lo + was.hi) / 2)) e.cur.r = c.r; } }
+    save('now'); root('today', 'ex');
+  },
+  shown: () => { if (Date.now() - fin.at < 700) return; fin.flash = false; render(true); },
   jump: v => jump(+v), goback: goBack,
   edit: v => { const [j, k] = v.split('|'), e = curE(), s = e.sets[j]; ed = { e, j: +j, w: s.w === null ? '' : nf(s.w), r: String(s.r) }; render(); const f = $('#e' + k); f.focus({ preventScroll: true }); f.select(); },
   edcancel: () => { ed = null; render(); },
@@ -767,11 +798,12 @@ const CHG = {
   munit: v => { const k = P().k, m = S.mach[k] = S.mach[k] || {}, o = unitOf(k); m.u = v; if (m.list) m.list = m.list.map(w => conv(w, o, v)); }, rlo: (v, id) => setRange(id, +v, null), rhi: (v, id) => setRange(id, null, +v)
 };
 for (const k of ['big', 'medium', 'small', 'drop', 'barbell', 'dumbbell', 'machine']) CHG[k] = v => { S.set[k] = +v; };
-function setRange(id, lo, hi) { const p = P(), r = range(id, p.j !== undefined ? target(p).days[p.i].ex[p.j] : null); S.ranges[id] = lo !== null ? [lo, Math.max(lo, r.hi)] : [Math.min(r.lo, hi), hi]; }
+function setRange(id, lo, hi) { const p = P(), r = range(id, p.j !== undefined ? target(p).days[p.i].ex[p.j] : null); setAim(id, lo !== null ? lo : Math.min(r.lo, hi), lo !== null ? Math.max(lo, r.hi) : hi, r); }
 
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-a]'); if (el) ACT[el.dataset.a](el.dataset.v ?? ''); });
 document.addEventListener('change', ev => { if (ev.target.dataset.by) { const e = curE(); if (ev.target.value) S.by[e.x] = ev.target.value; else delete S.by[e.x]; return save('state'); } const c = ev.target.dataset.c; if (c) { const [k, id] = c.split(':'); CHG[k](ev.target.value, id); refresh(); save(); render(); } });
 const showBy = w => { const b = $('.by'); if (b) b.hidden = !(w > 0); };
+document.addEventListener('change', ev => { const k = ev.target.dataset.g, v = +ev.target.value; if (!k) return; const p = P(); p[k] = v; if (k === 'lo') p.hi = Math.max(v, p.hi); else p.lo = Math.min(v, p.lo); render(); });
 document.addEventListener('change', ev => { if (ev.target.id === 'sh') showBy(ev.target.value === '1' && num($('#sw').value)); });
 document.addEventListener('input', ev => {
   if (ev.target.id === 'sw') showBy(!($('#sh') && $('#sh').value === '-1') && num(ev.target.value));
@@ -802,7 +834,7 @@ document.addEventListener('touchend', ev => {
   if (dx >= 80 && dx > dy * 2.5 && Date.now() - q.t < 700 && Math.abs(scrollY - q.top) < 4) { if (topS().s === 'whole') ACT.keepgoing(); else go('whole'); }
 });
 /* the phone's own Back button */
-addEventListener('popstate', () => { const s = topS().s; if (stack.length === 1 && !live() && (s === 'today' || !S.setup.done)) return history.back(); history.pushState(1, ''); if (ed && ['ex', 'rest'].includes(s)) ACT.edcancel(); else if (s === 'ex' && live() && awayFrom()) goBack(); else if (['rest', 'ex', 'restq'].includes(s) && live()) leave(); else if (s === 'all' && P().for === 'add' && A) ACT.listback(); else if (!['imported', 'finished', 'skipped', 'ready'].includes(s)) back(); });
+addEventListener('popstate', () => { const s = topS().s; if (s === 'finished' && fin.flash) { history.pushState(1, ''); return ACT.shown(); } if (stack.length === 1 && !live() && (s === 'today' || !S.setup.done)) return history.back(); history.pushState(1, ''); if (ed && ['ex', 'rest'].includes(s)) ACT.edcancel(); else if (s === 'ex' && live() && awayFrom()) goBack(); else if (['rest', 'ex', 'restq'].includes(s) && live()) leave(); else if (s === 'all' && P().for === 'add' && A) ACT.listback(); else if (!['imported', 'finished', 'skipped', 'ready'].includes(s)) back(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') return Store.flush(data()); keepAwake(); if (T) tick(); else if (topS().s === 'today') render(); if (reg) reg.update().catch(() => { }); update(); });
 addEventListener('pagehide', () => Store.flush(data()));
 addEventListener('storage', ev => { if (ev.key && ev.key.startsWith('irongauntlet.') && document.visibilityState === 'hidden') Store.load().then(d => { if (d) { take(d); boot(); } }); });
@@ -820,7 +852,20 @@ if ('serviceWorker' in navigator) {
 }
 
 /* ---------- start ---------- */
-function take(d) { const b = DEF(), cut = Date.now() - 30 * DAY; S = { ...b, ...d.state, ranges: { ...d.state.ranges }, custom: d.state.custom || [], setup: { ...b.setup, ...d.state.setup }, set: { ...b.set, ...d.state.set } }; W = d.log.filter(w => !(w.del && w.del < cut) && !(w.fresh && !w.ex.some(e => e.sets.length))); A = d.now || null; if (!d.state.tidy) { tidy(); save('state'); } }
+/* Every exercise in a plan has one number of sets, never 1. Plans saved by older versions said "1 or 2": ours are worked out again for the time chosen,
+   the person's own and imported ones follow what they usually do. Numbers they picked themselves (one number, 3 or more) stay. */
+function usualSets(id) { const l = W.filter(w => !w.del).sort((a, b) => b.t0 - a.t0).flatMap(w => w.ex.filter(e => e.x === id && real(e).length).map(e => real(e).length)).slice(0, 5).sort((a, b) => a - b); return l.length ? l[l.length >> 1] : 0; }
+const sizeRank = e => ({ big: 0, medium: 1, small: 2 })[size(X(e.x))];
+function fixPlan(p) {
+  if (!p || p.fix || !p.days) return; const ready = PLANS.find(q => q.id === p.id), ours = ready || /^made-/.test(p.id);
+  for (const d of p.days) {
+    if (!d.ex.length) continue; const kept = d.ex.map(e => e.min === e.max && e.max > 2 ? e.max : 0);
+    if (ours) { Maker.fit(d.ex, sizeRank, () => d.ex.reduce((a, e) => a + secsOf(e), BASE), Math.max(45, ready ? d.mins || 45 : S.setup.len || 60) * 61.8, false); d.ex.forEach((e, i) => { if (kept[i]) e.min = e.max = kept[i]; }); }
+    else for (const e of d.ex) if (e.min !== e.max || e.max < 2) e.min = e.max = clamp(usualSets(e.x) || Math.max(3, e.max), 2, 5);
+  }
+  p.fix = 1;
+}
+function take(d) { const b = DEF(), cut = Date.now() - 30 * DAY; S = { ...b, ...d.state, ranges: { ...d.state.ranges }, aim: { ...d.state.aim }, custom: d.state.custom || [], setup: { ...b.setup, ...d.state.setup }, set: { ...b.set, ...d.state.set } }; W = d.log.filter(w => !(w.del && w.del < cut) && !(w.fresh && !w.ex.some(e => e.sets.length))); A = d.now || null; if (A && A.w) for (const e of A.w.ex) if (e.min !== e.max) e.min = e.max = clamp(e.max || 3, 2, 10); const old = [S.plan, S.draft].some(p => p && !p.fix); fixPlan(S.plan); fixPlan(S.draft); if (old) Store.save(data(), ['state']); if (!d.state.tidy) { tidy(); save('state'); } }
 function boot() {
   if (A && !A.left && (curE() || A.view === 'list')) { if (A.view === 'list') root('today', { s: 'all', p: { for: 'add' } }); else if (A.view === 'rest') root('today', 'rest'); else { if (!curE().cur) prep(curE()); root('today', 'ex'); } keepAwake(); }
   else if (S.setup.done || W.length) root('today'); else root(INSTALLED || S.seenAdd ? 'first' : 'add');

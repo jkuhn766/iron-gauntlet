@@ -78,6 +78,14 @@ const Maker = (() => {
       case 'Abs': return t([/crunch|knee raise|leg raise|plank|sit.?up|roll.?out/i, 'abs']);
     }
   }
+  /* One set count per exercise: 3, or 2 on the smallest ones when the time is short, or 4 on the biggest when there is plenty. time(): seconds for the day as it stands; size: 0 is the biggest */
+  function fit(day, size, time, goal, more) {
+    const set = (e, n) => { e.min = e.max = n; }, order = [...day].sort((a, b) => size(a) - size(b)); for (const e of day) set(e, 3);
+    for (const e of [...order].reverse()) if (time() > goal) set(e, 2);
+    for (const e of order) if (e.max === 2) { set(e, 3); if (time() > goal) set(e, 2); }
+    if (more && day.every(e => e.max === 3)) for (const e of order.filter(e => !size(e))) { set(e, 4); if (time() > goal) set(e, 3); }
+    return day;
+  }
   /* o: days, exp (new, while, years), len (minutes), have (kit names), list (all exercises), can(x), kind (full, upper, push, split; left out: we choose), fam ({id: times done lately}), secs(plan line), base (seconds before the first set) */
   function make(o) {
     const has = k => o.have.includes(k), bench = has('Dumbbells and bench') || has('Machines'), key = new Map(o.list.map(x => [x.n + '|' + x.eq, x])), used = {}, top = o.exp === 'new' ? 2 : 3, own = {};
@@ -98,20 +106,19 @@ const Maker = (() => {
     const pulls = OPT.vpull.good.length + OPT.hpull.good.length, parts = pulls > 2 && OPT.hpress.good.length + OPT.incline.good.length > 1 && OPT.biceps.good.length && OPT.squat.good.length + OPT.quad2.good.length > 1, skilled = o.exp !== 'new' && parts;
     const thin = !pulls || !OPT.hpress.good.length;      // little to work with: whole-body days spread it best
     const week = o.kind ? KIND[o.kind][o.days].split(' ') : { 2: ['F1', 'F2'], 3: o.exp === 'years' && parts ? ['PS', 'LG', 'PL'] : ['F1', 'F2', 'F3'], 4: thin ? ['F1', 'F2', 'F3', 'F1'] : ['U1', 'L1', 'U2', 'L2'], 5: thin ? ['F1', 'F2', 'F3', 'F1', 'F2'] : skilled ? ['PS', 'PL', 'LG', 'U1', 'L2'] : ['U1', 'L1', 'F3', 'U2', 'L2'] }[o.days];
-    const goal = o.len * 60 * (o.exp === 'new' ? .9 : 1), most = COUNT[o.exp][o.len];
+    const goal = o.len * 60 * (o.exp === 'new' ? .9 : 1), most = COUNT[o.exp][o.len], few = { 45: 6, 60: 6, 75: 7 }[o.len];
     return week.map((d, i) => {
       let [name, short, slots] = DAY[d], day; slots = slots.split(' '); if (o.kind) { const c = d[0]; if (/^[FULPQ]\d$/.test(d)) { const k = week.slice(0, i + 1).filter(q => /\d/.test(q) && q[0] === c).length; name = `${{ F: 'Whole body', U: 'Upper body', L: 'Lower body', P: 'Push', Q: 'Pull' }[c]} ${k}`; short = `${{ F: 'Day', U: 'Upper', L: 'Lower', P: 'Push', Q: 'Pull' }[c]} ${k}`; } } else if (thin) [name, short] = [`Whole body ${i + 1}`, `Day ${i + 1}`]; else if (o.days === 5) { if (d === 'F3') [name, short] = ['Whole body', 'Whole']; else if (skilled && d === 'U1') [name, short] = ['Upper body', 'Upper']; else if (skilled && d === 'L2') [name, short] = ['Lower body', 'Lower']; }
       const time = () => day.reduce((a, e) => a + o.secs({ x: e.x.id, min: e.min, max: e.max }), o.base), was = { ...used };
-      for (const [min, max] of [[2, 2], [1, 2], [1, 1]]) {      // two sets each; fewer only when long rests would push a main movement out
+      for (const min of [3, 2]) {      // three sets each; two only when that would leave too few exercises
         let cut = false; day = []; for (const k in used) delete used[k]; Object.assign(used, was);
-        for (const s of slots) { if (day.length >= most) break; const q = pick(s, day); if (!q) continue; day.push({ ...q, min, max }); if (time() > goal * 1.03) { day.pop(); cut = true; if (day.length >= 5) break; continue; } used[q.x.id] = (used[q.x.id] || 0) + 1; }
-        if (!cut || day.length >= Math.min(5, slots.length)) break;
+        for (const s of slots) { if (day.length >= most) break; const q = pick(s, day); if (!q) continue; day.push({ ...q, min, max: min }); if (time() > goal * 1.03) { day.pop(); cut = true; if (day.length >= few) break; continue; } used[q.x.id] = (used[q.x.id] || 0) + 1; }
+        if (!cut || day.length >= Math.min(few, slots.length)) break;
       }
       day.sort((a, b) => rank(a.s) - rank(b.s));
-      let cap = goal; const grow = (l, k) => { for (const e of l) { const was = [e.min, e.max]; if (e.max < 3) e.max = 3; else if (k && e.min < 3) e.min = 3; else continue; if (time() > cap) [e.min, e.max] = was; } }, big = day.filter(e => !rank(e.s)), rest = day.filter(e => rank(e.s));
-      if (day.every(e => e.min === 2)) { grow(big); if (o.exp !== 'new') grow(big, true); grow(rest); }      // spare time goes to a third set, big lifts first
+      fit(day, e => rank(e.s), time, goal * 1.03, o.exp !== 'new' && o.len > 45);
       return { name, short, ex: day.map(e => ({ x: e.x.id, min: e.min, max: e.max, ...(e.x.n === 'Plank' && o.exp === 'new' ? { lo: 20, hi: 45 } : {}) })), s: day.map(e => e.s) };
     });
   }
-  return { make, KIND, slotOf, rank, POOL };
+  return { make, fit, KIND, slotOf, rank, POOL };
 })();
