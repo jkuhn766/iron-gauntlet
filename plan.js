@@ -108,6 +108,9 @@ const Maker = (() => {
       const good = a.filter(q => !q.late).map(q => q.x), mine = own[s] || [];
       OPT[s] = { good: [...mine, ...good.filter(x => !mine.includes(x))], late: a.filter(q => q.late && !mine.includes(q.x)).map(q => q.x), n: top };
     }
+    if (o.rnd) { const av = new Set(o.avoid || []);      // a fresh plan each time: shuffle the good choices, and lean away from the ones in the last plan
+      for (const s in OPT) { const mine = new Set((own[s] || []).map(x => x.id)), later = new Set(POOL[s].filter(q => q.lv === 'm').map(q => q.n));
+        OPT[s].good = OPT[s].good.map(x => [x, o.rnd() + (av.has(x.id) ? 1 : 0) - (mine.has(x.id) ? .35 : 0) + (o.exp === 'new' && later.has(x.n) ? 3 : 0)]).sort((a, b) => a[1] - b[1]).map(z => z[0]); } }
     const pick = (s, day) => {
       const names = new Set(day.map(d => d.x.n)), from = (l, n) => { l = l.filter(x => !names.has(x.n)).slice(0, n); return l.length ? l.reduce((a, b) => (used[b.id] || 0) < (used[a.id] || 0) ? b : a) : null; }, chain = [s, ...(KIN[s] || [])];
       for (const k of ['good', 'late']) for (const z of chain) { const x = from(OPT[z][k], OPT[z].n); if (x) return { x, s: z }; }
